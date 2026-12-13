@@ -28,20 +28,8 @@ ai          messages, tool specs, provider events, model adapters
 
 ## Status
 
-Nothing usable yet. The project has been reset and milestone 1 is next.
-
-## Roadmap
-
-1. **Model layer:** messages, provider events, a fake provider, OpenAI streaming,
-   and a trace of every request and response.
-2. **Agent loop:** tools, agent events, turn limits, errors.
-3. **Coding tools:** `read`, `write`, `edit`, shell, and a print frontend. First
-   usable agent.
-4. **Context:** system prompt, `AGENTS.md`, token accounting.
-5. **Interactive frontend:** commands, cancelling, tool approval.
-6. **Sessions:** append-only JSONL history and resume.
-7. **Compaction:** what to drop when the context fills up.
-8. **Second provider and a richer frontend:** check that both boundaries hold.
+Nothing usable yet. [docs/plan.md](docs/plan.md) has the direction, the milestones and
+where we are.
 
 ## Development
 

@@ -1,8 +1,10 @@
 # Harness
 
 A coding agent whose owner wants to understand every part of it. Clear, small code
-matters more than features or speed of delivery. See `README.md` for the design and
-roadmap.
+matters more than features or speed of delivery. See `README.md` for the design.
+
+Follow `docs/plan.md`. Before starting a milestone, compare how other agents do it and
+settle its open questions with the owner. Update the plan when a milestone ends.
 
 ## Working rules
 

@@ -11,6 +11,7 @@ from harness.ai.events import (
     ReasoningStarted,
     ResponseFailed,
     ResponseFinished,
+    ResponseOutcome,
     TextDelta,
     TextFinished,
     TextStarted,
@@ -30,11 +31,17 @@ from harness.ai.provider import ModelRequest
 class FakeProvider:
     """Gives one prepared response per request, in order.
 
+    A plain AssistantMessage is treated as a normal, complete response. Use
+    ResponseFinished to choose the stop reason or usage, or ResponseFailed to fail.
+
     `requests` records what was sent, so tests can check exactly what the model
     would have seen.
     """
 
-    def __init__(self, responses: Iterable[AssistantMessage | ResponseFailed]) -> None:
+    def __init__(
+        self,
+        responses: Iterable[AssistantMessage | ResponseOutcome],
+    ) -> None:
         self._responses = list(responses)
         self.requests: list[ModelRequest] = []
 
@@ -47,8 +54,13 @@ class FakeProvider:
         if isinstance(response, ResponseFailed):
             yield response
             return
+        if isinstance(response, AssistantMessage):
+            response = ResponseFinished(
+                message=response,
+                stop_reason="tool_calls" if response.tool_calls else "done",
+            )
 
-        for block in response.content:
+        for block in response.message.content:
             if isinstance(block, ReasoningBlock):
                 yield ReasoningStarted()
                 for piece in _split_into_words(block.text):
@@ -67,10 +79,7 @@ class FakeProvider:
                     yield ToolCallWritingDelta(id=block.id, json_fragment=fragment)
                 yield ToolCallWritingFinished(id=block.id)
 
-        yield ResponseFinished(
-            message=response,
-            stop_reason="tool_calls" if response.tool_calls else "done",
-        )
+        yield response
 
 
 def _split_into_words(text: str) -> list[str]:

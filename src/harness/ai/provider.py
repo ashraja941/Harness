@@ -8,6 +8,8 @@ from harness.ai.events import ProviderEvent
 from harness.ai.messages import Message
 from harness.ai.tools import ToolSpec
 
+type Effort = Literal["low", "medium", "high"]
+
 
 class ModelRequest(DataModel):
     """Everything we send for one response: what the model knows, and its settings."""
@@ -17,7 +19,7 @@ class ModelRequest(DataModel):
     """Standing instructions, kept apart from the conversation."""
     messages: tuple[Message, ...]
     tools: tuple[ToolSpec, ...] = ()
-    effort: Literal["low", "medium", "high"] | None = None
+    effort: Effort | None = None
     """How hard the model should think. None uses the provider's default."""
     max_output_tokens: int | None = None
     """Cuts the response off at this length. None uses the provider's default."""

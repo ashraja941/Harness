@@ -139,6 +139,11 @@ class ResponseFailed(DataModel):
     """True for temporary problems such as rate limits, False for a bad API key."""
 
 
+# How a response ended: the last event of every stream. This is a plain assignment
+# because isinstance() does not accept names made with `type X = ...`.
+ResponseOutcome = ResponseFinished | ResponseFailed
+
+
 type ProviderEvent = Annotated[
     ReasoningStarted
     | ReasoningDelta
@@ -149,7 +154,6 @@ type ProviderEvent = Annotated[
     | ToolCallWritingStarted
     | ToolCallWritingDelta
     | ToolCallWritingFinished
-    | ResponseFinished
-    | ResponseFailed,
+    | ResponseOutcome,
     Field(discriminator="type"),
 ]

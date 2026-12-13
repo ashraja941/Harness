@@ -1,0 +1,120 @@
+"""What the agent reports while it works. Frontends see these and nothing else.
+
+There are three levels, each inside the one before:
+
+    Run       everything that happens after one prompt
+    Turn      one model reply, plus the tools it asked for
+    Request   only the part where the model is responding
+
+See docs/events.md for a complete run, event by event. Two rules always hold:
+
+- Every ...Started event is followed by its ...Finished event, even when something
+  goes wrong. "Finished" means it stopped, not that it worked.
+- Collecting every MessageAdded gives exactly the conversation history.
+"""
+
+from typing import Annotated, Literal
+
+from pydantic import Field
+
+from harness.ai.base import DataModel
+from harness.ai.events import (
+    TextDelta,
+    TextFinished,
+    TextStarted,
+    ToolCallWritingDelta,
+    ToolCallWritingFinished,
+    ToolCallWritingStarted,
+    Usage,
+)
+from harness.ai.messages import Message, ToolCallBlock, ToolResultMessage
+
+
+class RunStarted(DataModel):
+    """The agent has started working on a prompt."""
+
+    type: Literal["run_started"] = "run_started"
+
+
+class RunFinished(DataModel):
+    """The agent has stopped and is ready for another prompt."""
+
+    type: Literal["run_finished"] = "run_finished"
+    reason: Literal["done", "max_tokens", "turn_limit", "failed"]
+    """Why it stopped. Only `done` means the model gave a final answer."""
+    turns: int
+    """How many turns were started."""
+    error: str | None = None
+    """What went wrong, when the reason is `failed`."""
+
+
+class TurnStarted(DataModel):
+    """The agent is about to ask the model what to do next."""
+
+    type: Literal["turn_started"] = "turn_started"
+    number: int
+    """Counts from 1 within a run."""
+
+
+class TurnFinished(DataModel):
+    """The model has replied and any tools it asked for have run."""
+
+    type: Literal["turn_finished"] = "turn_finished"
+    number: int
+
+
+class RequestStarted(DataModel):
+    """The conversation is being sent to the model. Nothing has come back yet."""
+
+    type: Literal["request_started"] = "request_started"
+
+
+class RequestFinished(DataModel):
+    """The model has stopped responding, whether or not it worked."""
+
+    type: Literal["request_finished"] = "request_finished"
+    usage: Usage | None = None
+    """Tokens used, if the provider reported them."""
+    error: str | None = None
+    """What went wrong, or None if the response arrived."""
+
+
+class MessageAdded(DataModel):
+    """A complete message was added to the history."""
+
+    type: Literal["message_added"] = "message_added"
+    message: Message
+
+
+class ToolStarted(DataModel):
+    """Our code is about to run a tool. The arguments are complete."""
+
+    type: Literal["tool_started"] = "tool_started"
+    call: ToolCallBlock
+
+
+class ToolFinished(DataModel):
+    """A tool has stopped running, whether or not it worked."""
+
+    type: Literal["tool_finished"] = "tool_finished"
+    result: ToolResultMessage
+
+
+type AgentEvent = Annotated[
+    RunStarted
+    | RunFinished
+    | TurnStarted
+    | TurnFinished
+    | RequestStarted
+    | RequestFinished
+    | TextStarted
+    | TextDelta
+    | TextFinished
+    | ToolCallWritingStarted
+    | ToolCallWritingDelta
+    | ToolCallWritingFinished
+    | MessageAdded
+    | ToolStarted
+    | ToolFinished,
+    Field(discriminator="type"),
+]

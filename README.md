@@ -24,6 +24,8 @@ ai          messages, tool specs, provider events, model adapters
 - **Events and commands are plain data** that can be turned into JSON, so the
   backend could later run as a separate server.
 
+[docs/events.md](docs/events.md) shows a complete run, event by event.
+
 ## Status
 
 Nothing usable yet. The project has been reset and milestone 1 is next.

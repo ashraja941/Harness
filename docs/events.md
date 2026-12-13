@@ -1,0 +1,87 @@
+# Events
+
+Everything a frontend sees. The types are in `src/harness/agent/events.py`, and the
+streaming ones come from `src/harness/ai/events.py`.
+
+## Levels
+
+| Level | Means | Events |
+|---|---|---|
+| **Run** | Everything after one prompt | `RunStarted` / `RunFinished` |
+| **Turn** | One model reply, plus the tools it asked for | `TurnStarted` / `TurnFinished` |
+| **Request** | Only the part where the model is responding | `RequestStarted` / `RequestFinished` |
+
+A run takes as many turns as the model needs. The first turn in which it asks for no
+tools is the last one, and the text in that turn is the final answer.
+
+A conversation is a series of runs that share one history.
+
+## A complete run
+
+The prompt is "What does the README say?", and the model needs one tool to answer.
+
+```text
+RunStarted
+├─ MessageAdded                      UserMessage
+├─ TurnStarted                       number=1
+│  ├─ RequestStarted
+│  │  ├─ TextStarted
+│  │  │  ├─ TextDelta                "Let me"
+│  │  │  ├─ TextDelta                " look."
+│  │  ├─ TextFinished
+│  │  ├─ ToolCallWritingStarted      call_1, read
+│  │  │  ├─ ToolCallWritingDelta     {"path": "READ
+│  │  │  ├─ ToolCallWritingDelta     ME.md"}
+│  │  ├─ ToolCallWritingFinished     call_1
+│  ├─ RequestFinished                usage
+│  ├─ MessageAdded                   AssistantMessage: text + read call
+│  ├─ ToolStarted                    call_1: read, path=README.md
+│  ├─ ToolFinished                   call_1: file contents
+│  ├─ MessageAdded                   ToolResultMessage for call_1
+├─ TurnFinished                      number=1
+├─ TurnStarted                       number=2
+│  ├─ RequestStarted
+│  │  ├─ TextStarted
+│  │  │  ├─ TextDelta                "It describes a coding agent."
+│  │  ├─ TextFinished
+│  ├─ RequestFinished                usage
+│  ├─ MessageAdded                   AssistantMessage: the final answer
+├─ TurnFinished                      number=2
+RunFinished                          reason=done, turns=2
+```
+
+## A run that fails
+
+The connection drops while the model is writing a tool call. Everything still closes,
+from the inside out. The tool never runs, and the incomplete reply is not added to the
+history.
+
+```text
+RunStarted
+├─ MessageAdded                      UserMessage
+├─ TurnStarted                       number=1
+│  ├─ RequestStarted
+│  │  ├─ ToolCallWritingStarted      call_1, read
+│  │  │  ├─ ToolCallWritingDelta     {"path": "READ
+│  │  ├─ ToolCallWritingFinished     call_1
+│  ├─ RequestFinished                error="Connection lost"
+├─ TurnFinished                      number=1
+RunFinished                          reason=failed, turns=1, error="Connection lost"
+```
+
+## Rules
+
+1. **Every start has an end.** Each `...Started` event is followed by its `...Finished`
+   event, even after a failure. "Finished" means it stopped, not that it worked.
+2. **`MessageAdded` is the history.** Collect them all and you have exactly the messages
+   the next request will send.
+3. **Deltas are only for display.** Complete content comes from the finished message.
+4. **Writing a tool call is not running it.** `ToolCallWriting...` is the model
+   producing the request. `ToolStarted` is our code starting work.
+
+## To add later
+
+- Live progress from a running tool, with the shell tool.
+- Reasoning events, with the OpenAI adapter.
+- Cancelling, with the interactive frontend.
+- Events from outside the loop, such as compaction. Tau keeps these in its outer layer.

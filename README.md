@@ -1,43 +1,55 @@
-﻿# Harness
+# Harness
 
-Harness is a learning rebuild of a Tau-style coding agent.
+A small coding agent, built in small steps so that every part of it can be
+understood: what the model is sent, how tools run, how files are read, and what
+happens when the context fills up.
 
-The goal is not to copy Tau line-for-line. The goal is to rebuild the same core ideas in small phases, using Tau's historical commits and current dev notes as references.
+It borrows ideas from other agents, mainly the three-layer design of
+[Tau](https://github.com/huggingface/tau), but it is not a copy of any of them.
 
-## Current State
-
-Restarted from a clean implementation scaffold.
-
-The next milestone is Phase 0: project foundation.
-
-## Reference Commits
-
-Use `D:/opensource/tau` as the reference repo. Checkout historical commits when studying each phase, then return to `main` when needed.
+## Design
 
 ```text
-35d6ca5 Phase 0 project foundation
-963b9a0 Phase 1 core types and events
-7a2a73f Phase 2 AI provider layer
-be2056b Phase 3 pure agent loop
-37b8822 Phase 4 agent harness
+frontends   print, interactive, later TUI or web    shows events, sends commands
+   |  commands down                                 ^ events up
+coding      file and shell tools, system prompt, sessions, config
+agent       the loop, agent events, tool execution
+ai          messages, tool specs, provider events, model adapters
 ```
 
-## Learning Roadmap
+- **Imports only point downward.** `ai` knows nothing about the loop, and `agent`
+  knows nothing about files or the UI.
+- **Events are the only way out, and commands the only way in.** Any frontend can
+  use the same backend.
+- **Events and commands are plain data** that can be turned into JSON, so the
+  backend could later run as a separate server.
 
-1. Phase 0: package scaffold, checks, placeholder command.
-2. Phase 1: core JSON, message, tool, provider-event, and agent-event types.
-3. Phase 2: provider protocol and deterministic fake provider.
-4. Phase 3: pure agent loop with fake tools and tests.
-5. Phase 4: reusable `AgentHarness` that owns transcript state.
-6. Phase 5: coding tools such as `read`, `write`, `edit`, and `bash`.
-7. Later: CLI rendering, sessions, project instructions, skills, context handling, and TUI.
+## Status
 
-## Workflow
+Nothing usable yet. The project has been reset and milestone 1 is next.
 
-For each phase:
+## Roadmap
 
-1. Read the matching Tau dev note.
-2. Checkout the matching Tau commit.
-3. Inspect only the relevant files.
-4. Implement the concept independently in this repo.
-5. Add deterministic tests before moving on.
+1. **Model layer:** messages, provider events, a fake provider, OpenAI streaming,
+   and a trace of every request and response.
+2. **Agent loop:** tools, agent events, turn limits, errors.
+3. **Coding tools:** `read`, `write`, `edit`, shell, and a print frontend. First
+   usable agent.
+4. **Context:** system prompt, `AGENTS.md`, token accounting.
+5. **Interactive frontend:** commands, cancelling, tool approval.
+6. **Sessions:** append-only JSONL history and resume.
+7. **Compaction:** what to drop when the context fills up.
+8. **Second provider and a richer frontend:** check that both boundaries hold.
+
+## Development
+
+Requires [uv](https://docs.astral.sh/uv/).
+
+```text
+uv sync
+uv run harness
+uv run pytest
+uv run ruff check .
+uv run ruff format .
+uv run mypy
+```

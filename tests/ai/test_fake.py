@@ -1,0 +1,62 @@
+import pytest
+
+from harness.ai.events import (
+    ProviderEvent,
+    ResponseFailed,
+    ResponseFinished,
+    TextDelta,
+    ToolCallWriting,
+)
+from harness.ai.fake import FakeProvider
+from harness.ai.messages import AssistantMessage, TextBlock, ToolCallBlock, UserMessage
+from harness.ai.provider import ModelRequest, Provider
+
+REQUEST = ModelRequest(
+    model="fake", system="Be helpful.", messages=(UserMessage(content="hi"),)
+)
+
+
+async def collect(provider: Provider) -> list[ProviderEvent]:
+    return [event async for event in provider.stream(REQUEST)]
+
+
+async def test_streams_a_response_in_pieces() -> None:
+    message = AssistantMessage(
+        content=(
+            TextBlock(text="Let me look."),
+            ToolCallBlock(id="call_1", name="read", arguments={"path": "README.md"}),
+        )
+    )
+
+    events = await collect(FakeProvider([message]))
+
+    assert events == [
+        TextDelta(text="Let"),
+        TextDelta(text=" me"),
+        TextDelta(text=" look."),
+        ToolCallWriting(id="call_1", name="read"),
+        ResponseFinished(message=message, stop_reason="tool_calls"),
+    ]
+
+
+async def test_deltas_add_up_to_the_exact_text() -> None:
+    text = "  One line.\n\n    indented\n"
+    message = AssistantMessage(content=(TextBlock(text=text),))
+
+    events = await collect(FakeProvider([message]))
+
+    assert "".join(e.text for e in events if isinstance(e, TextDelta)) == text
+    assert events[-1] == ResponseFinished(message=message, stop_reason="done")
+
+
+async def test_records_requests_and_replays_failures() -> None:
+    failure = ResponseFailed(error="Rate limited", retryable=True)
+    provider = FakeProvider([failure])
+
+    assert await collect(provider) == [failure]
+    assert provider.requests == [REQUEST]
+
+
+async def test_running_out_of_responses_is_a_bug_in_the_test() -> None:
+    with pytest.raises(RuntimeError, match="no responses left"):
+        await collect(FakeProvider([]))

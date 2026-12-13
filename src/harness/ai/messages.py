@@ -18,14 +18,21 @@ from pydantic import Field, JsonValue
 from harness.ai.base import DataModel
 
 
-class TextBlock(DataModel):
+class _AssistantBlockBase(DataModel):
+    provider_data: dict[str, JsonValue] | None = None
+    """Extra data the provider wants back with this block, such as a signature or
+    encrypted reasoning. Stored exactly as it came, and only read by the adapter for
+    the provider that sent it."""
+
+
+class TextBlock(_AssistantBlockBase):
     """Text written by the model."""
 
     type: Literal["text"] = "text"
     text: str
 
 
-class ToolCallBlock(DataModel):
+class ToolCallBlock(_AssistantBlockBase):
     """A request from the model to run a tool. The model never runs it itself."""
 
     type: Literal["tool_call"] = "tool_call"
@@ -34,17 +41,16 @@ class ToolCallBlock(DataModel):
     arguments: dict[str, JsonValue]
 
 
-class ReasoningBlock(DataModel):
-    """The model's private reasoning, kept only so it can be sent back.
+class ReasoningBlock(_AssistantBlockBase):
+    """The model's thinking before it answered or called a tool.
 
     Providers need it returned along with tool results, or the model loses its train
-    of thought. It is often encrypted, so we store it exactly as it came and never
-    look inside. Only the provider that wrote it can use it.
+    of thought. What they need is in `provider_data`; `text` is only for people.
     """
 
     type: Literal["reasoning"] = "reasoning"
-    provider: str
-    data: dict[str, JsonValue]
+    text: str
+    """The readable part, often a summary. Empty if the provider hides it."""
 
 
 type AssistantBlock = Annotated[
@@ -63,6 +69,11 @@ class AssistantMessage(DataModel):
     """One complete model response, with its blocks in the order they were written."""
 
     role: Literal["assistant"] = "assistant"
+    provider: str
+    """Which adapter wrote this, such as "openai". Others must ignore its
+    `provider_data`."""
+    model: str
+    """Which model wrote this. Some reasoning only works within one model family."""
     content: tuple[AssistantBlock, ...]
 
     @property

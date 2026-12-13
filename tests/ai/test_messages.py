@@ -12,7 +12,9 @@ from harness.ai.messages import (
 )
 
 READ_CALL = ToolCallBlock(id="call_1", name="read", arguments={"path": "README.md"})
-REASONING = ReasoningBlock(provider="fake", data={"encrypted": "abc", "parts": []})
+REASONING = ReasoningBlock(
+    text="I should read it.", provider_data={"encrypted": "abc", "parts": []}
+)
 
 
 def test_conversation_survives_json_round_trip() -> None:
@@ -20,10 +22,16 @@ def test_conversation_survives_json_round_trip() -> None:
     conversation: list[Message] = [
         UserMessage(content="What does the README say?"),
         AssistantMessage(
-            content=(REASONING, TextBlock(text="Let me look."), READ_CALL)
+            provider="fake",
+            model="fake",
+            content=(REASONING, TextBlock(text="Let me look."), READ_CALL),
         ),
         ToolResultMessage(tool_call_id="call_1", content="# Harness"),
-        AssistantMessage(content=(TextBlock(text="It describes Harness."),)),
+        AssistantMessage(
+            provider="fake",
+            model="fake",
+            content=(TextBlock(text="It describes Harness."),),
+        ),
     ]
 
     restored = adapter.validate_json(adapter.dump_json(conversation))
@@ -33,12 +41,14 @@ def test_conversation_survives_json_round_trip() -> None:
 
 def test_assistant_message_separates_its_blocks() -> None:
     message = AssistantMessage(
+        provider="fake",
+        model="fake",
         content=(
             REASONING,
             TextBlock(text="Let me "),
             READ_CALL,
             TextBlock(text="look."),
-        )
+        ),
     )
 
     assert message.text == "Let me look."

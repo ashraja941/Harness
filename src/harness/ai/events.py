@@ -85,8 +85,12 @@ class Usage(DataModel):
 
     input_tokens: int
     """Everything we sent, including the cached part."""
-    cached_input_tokens: int = 0
-    """The part of `input_tokens` the provider had cached, usually billed for less."""
+    cached_input_tokens: int | None = None
+    """The part of `input_tokens` read from the cache, usually billed for less. None if
+    the provider did not say, which is not the same as 0."""
+    cache_write_tokens: int | None = None
+    """The part of `input_tokens` saved to the cache for next time. Some models bill
+    extra for this."""
     output_tokens: int
 
 

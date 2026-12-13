@@ -18,10 +18,12 @@ from harness.ai.messages import AssistantMessage, TextBlock, ToolCallBlock
 def test_events_survive_json_round_trip() -> None:
     adapter: TypeAdapter[list[ProviderEvent]] = TypeAdapter(list[ProviderEvent])
     message = AssistantMessage(
+        provider="fake",
+        model="fake",
         content=(
             TextBlock(text="Let me look."),
             ToolCallBlock(id="call_1", name="read", arguments={"path": "README.md"}),
-        )
+        ),
     )
     events: list[ProviderEvent] = [
         TextStarted(),
@@ -33,7 +35,12 @@ def test_events_survive_json_round_trip() -> None:
         ResponseFinished(
             message=message,
             stop_reason="tool_calls",
-            usage=Usage(input_tokens=120, cached_input_tokens=100, output_tokens=15),
+            usage=Usage(
+                input_tokens=120,
+                cached_input_tokens=100,
+                cache_write_tokens=20,
+                output_tokens=15,
+            ),
         ),
         ResponseFailed(error="Rate limited", retryable=True),
     ]

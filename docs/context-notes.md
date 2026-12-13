@@ -50,7 +50,9 @@ Fill this in as each adapter is built. Check the docs again at that point.
       typed them.
 - [ ] Keep tools and their order fixed for a session. Block a tool when it is called
       instead of removing it.
-- [ ] Decide what happens when the user switches model or effort mid-session.
+- [ ] Decide what happens when the user switches model or effort mid-session. Messages
+      record their provider and model, so an adapter can tell which reasoning it can
+      still send back.
 
 ### Sending less
 - [ ] Shorten long tool results before they are first sent, never afterwards. How much

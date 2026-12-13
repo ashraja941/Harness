@@ -26,10 +26,12 @@ async def collect(provider: Provider) -> list[ProviderEvent]:
 
 async def test_streams_a_response_in_pieces() -> None:
     message = AssistantMessage(
+        provider="fake",
+        model="fake",
         content=(
             TextBlock(text="Let me look."),
             ToolCallBlock(id="call_1", name="read", arguments={"path": "README.md"}),
-        )
+        ),
     )
 
     events = await collect(FakeProvider([message]))
@@ -51,7 +53,9 @@ async def test_streams_a_response_in_pieces() -> None:
 
 async def test_deltas_add_up_to_the_exact_text() -> None:
     text = "  One line.\n\n    indented\n"
-    message = AssistantMessage(content=(TextBlock(text=text),))
+    message = AssistantMessage(
+        provider="fake", model="fake", content=(TextBlock(text=text),)
+    )
 
     events = await collect(FakeProvider([message]))
 

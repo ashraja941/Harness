@@ -48,7 +48,9 @@ def test_events_survive_json_round_trip() -> None:
         ToolCallWritingDelta(id="call_1", json_fragment='{"path": "README.md"}'),
         ToolCallWritingFinished(id="call_1"),
         RequestFinished(usage=Usage(input_tokens=9, output_tokens=5)),
-        MessageAdded(message=AssistantMessage(content=(call,))),
+        MessageAdded(
+            message=AssistantMessage(provider="fake", model="fake", content=(call,))
+        ),
         ToolStarted(call=call),
         ToolFinished(result=result),
         MessageAdded(message=result),

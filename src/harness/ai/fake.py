@@ -10,7 +10,7 @@ from harness.ai.events import (
     TextDelta,
     ToolCallWriting,
 )
-from harness.ai.messages import AssistantMessage, TextBlock
+from harness.ai.messages import AssistantMessage, TextBlock, ToolCallBlock
 from harness.ai.provider import ModelRequest
 
 
@@ -40,7 +40,7 @@ class FakeProvider:
                 # Split into words so that text arrives in pieces, like a real model.
                 for piece in re.findall(r"\s*\S+|\s+", block.text):
                     yield TextDelta(text=piece)
-            else:
+            elif isinstance(block, ToolCallBlock):
                 yield ToolCallWriting(id=block.id, name=block.name)
 
         yield ResponseFinished(

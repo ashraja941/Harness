@@ -1,7 +1,7 @@
 """The one thing every model provider must be able to do."""
 
 from collections.abc import AsyncIterator
-from typing import Protocol
+from typing import Literal, Protocol
 
 from harness.ai.base import DataModel
 from harness.ai.events import ProviderEvent
@@ -10,13 +10,17 @@ from harness.ai.tools import ToolSpec
 
 
 class ModelRequest(DataModel):
-    """Everything the model will know when it responds. There is nothing else."""
+    """Everything we send for one response: what the model knows, and its settings."""
 
     model: str
     system: str
     """Standing instructions, kept apart from the conversation."""
     messages: tuple[Message, ...]
     tools: tuple[ToolSpec, ...] = ()
+    effort: Literal["low", "medium", "high"] | None = None
+    """How hard the model should think. None uses the provider's default."""
+    max_output_tokens: int | None = None
+    """Cuts the response off at this length. None uses the provider's default."""
 
 
 class Provider(Protocol):

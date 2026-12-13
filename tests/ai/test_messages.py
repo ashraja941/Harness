@@ -4,6 +4,7 @@ from pydantic import TypeAdapter, ValidationError
 from harness.ai.messages import (
     AssistantMessage,
     Message,
+    ReasoningBlock,
     TextBlock,
     ToolCallBlock,
     ToolResultMessage,
@@ -11,13 +12,16 @@ from harness.ai.messages import (
 )
 
 READ_CALL = ToolCallBlock(id="call_1", name="read", arguments={"path": "README.md"})
+REASONING = ReasoningBlock(provider="fake", data={"encrypted": "abc", "parts": []})
 
 
 def test_conversation_survives_json_round_trip() -> None:
     adapter: TypeAdapter[list[Message]] = TypeAdapter(list[Message])
     conversation: list[Message] = [
         UserMessage(content="What does the README say?"),
-        AssistantMessage(content=(TextBlock(text="Let me look."), READ_CALL)),
+        AssistantMessage(
+            content=(REASONING, TextBlock(text="Let me look."), READ_CALL)
+        ),
         ToolResultMessage(tool_call_id="call_1", content="# Harness"),
         AssistantMessage(content=(TextBlock(text="It describes Harness."),)),
     ]
@@ -27,9 +31,14 @@ def test_conversation_survives_json_round_trip() -> None:
     assert restored == conversation
 
 
-def test_assistant_message_separates_text_and_tool_calls() -> None:
+def test_assistant_message_separates_its_blocks() -> None:
     message = AssistantMessage(
-        content=(TextBlock(text="Let me "), READ_CALL, TextBlock(text="look."))
+        content=(
+            REASONING,
+            TextBlock(text="Let me "),
+            READ_CALL,
+            TextBlock(text="look."),
+        )
     )
 
     assert message.text == "Let me look."

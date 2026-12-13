@@ -34,7 +34,22 @@ class ToolCallBlock(DataModel):
     arguments: dict[str, JsonValue]
 
 
-type AssistantBlock = Annotated[TextBlock | ToolCallBlock, Field(discriminator="type")]
+class ReasoningBlock(DataModel):
+    """The model's private reasoning, kept only so it can be sent back.
+
+    Providers need it returned along with tool results, or the model loses its train
+    of thought. It is often encrypted, so we store it exactly as it came and never
+    look inside. Only the provider that wrote it can use it.
+    """
+
+    type: Literal["reasoning"] = "reasoning"
+    provider: str
+    data: dict[str, JsonValue]
+
+
+type AssistantBlock = Annotated[
+    TextBlock | ToolCallBlock | ReasoningBlock, Field(discriminator="type")
+]
 
 
 class UserMessage(DataModel):
@@ -52,7 +67,7 @@ class AssistantMessage(DataModel):
 
     @property
     def text(self) -> str:
-        """All text in the response, without the tool calls."""
+        """All text in the response, without tool calls or reasoning."""
         return "".join(b.text for b in self.content if isinstance(b, TextBlock))
 
     @property

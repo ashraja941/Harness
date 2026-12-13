@@ -6,6 +6,9 @@ from collections.abc import AsyncIterator, Iterable
 
 from harness.ai.events import (
     ProviderEvent,
+    ReasoningDelta,
+    ReasoningFinished,
+    ReasoningStarted,
     ResponseFailed,
     ResponseFinished,
     TextDelta,
@@ -15,7 +18,12 @@ from harness.ai.events import (
     ToolCallWritingFinished,
     ToolCallWritingStarted,
 )
-from harness.ai.messages import AssistantMessage, TextBlock, ToolCallBlock
+from harness.ai.messages import (
+    AssistantMessage,
+    ReasoningBlock,
+    TextBlock,
+    ToolCallBlock,
+)
 from harness.ai.provider import ModelRequest
 
 
@@ -41,10 +49,14 @@ class FakeProvider:
             return
 
         for block in response.content:
-            if isinstance(block, TextBlock):
+            if isinstance(block, ReasoningBlock):
+                yield ReasoningStarted()
+                for piece in _split_into_words(block.text):
+                    yield ReasoningDelta(text=piece)
+                yield ReasoningFinished()
+            elif isinstance(block, TextBlock):
                 yield TextStarted()
-                # Split into words so that text arrives in pieces, like a real model.
-                for piece in re.findall(r"\s*\S+|\s+", block.text):
+                for piece in _split_into_words(block.text):
                     yield TextDelta(text=piece)
                 yield TextFinished()
             elif isinstance(block, ToolCallBlock):
@@ -59,3 +71,8 @@ class FakeProvider:
             message=response,
             stop_reason="tool_calls" if response.tool_calls else "done",
         )
+
+
+def _split_into_words(text: str) -> list[str]:
+    """Split text into pieces, like a real stream, without losing any spaces."""
+    return re.findall(r"\s*\S+|\s+", text)

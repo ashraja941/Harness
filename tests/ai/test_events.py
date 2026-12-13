@@ -2,6 +2,9 @@ from pydantic import TypeAdapter
 
 from harness.ai.events import (
     ProviderEvent,
+    ReasoningDelta,
+    ReasoningFinished,
+    ReasoningStarted,
     ResponseFailed,
     ResponseFinished,
     TextDelta,
@@ -26,6 +29,9 @@ def test_events_survive_json_round_trip() -> None:
         ),
     )
     events: list[ProviderEvent] = [
+        ReasoningStarted(),
+        ReasoningDelta(text="I should read it."),
+        ReasoningFinished(),
         TextStarted(),
         TextDelta(text="Let me look."),
         TextFinished(),

@@ -25,6 +25,9 @@ RunStarted
 ├─ MessageAdded                      UserMessage
 ├─ TurnStarted                       number=1
 │  ├─ RequestStarted
+│  │  ├─ ReasoningStarted
+│  │  │  ├─ ReasoningDelta           "I should read it."
+│  │  ├─ ReasoningFinished
 │  │  ├─ TextStarted
 │  │  │  ├─ TextDelta                "Let me"
 │  │  │  ├─ TextDelta                " look."
@@ -34,7 +37,7 @@ RunStarted
 │  │  │  ├─ ToolCallWritingDelta     ME.md"}
 │  │  ├─ ToolCallWritingFinished     call_1
 │  ├─ RequestFinished                usage
-│  ├─ MessageAdded                   AssistantMessage: text + read call
+│  ├─ MessageAdded                   AssistantMessage: reasoning + text + read call
 │  ├─ ToolStarted                    call_1: read, path=README.md
 │  ├─ ToolFinished                   call_1: file contents
 │  ├─ MessageAdded                   ToolResultMessage for call_1
@@ -49,6 +52,24 @@ RunStarted
 ├─ TurnFinished                      number=2
 RunFinished                          reason=done, turns=2
 ```
+
+Reasoning may have no deltas, because some providers hide it. A frontend can still show
+that the model is thinking.
+
+## Who sends what
+
+```text
+ai  --ProviderEvent-->  agent loop  --AgentEvent-->  frontend
+```
+
+A frontend never talks to the `ai` layer. The loop receives each provider event and
+decides what to do with it:
+
+| From the `ai` layer | What the loop does |
+|---|---|
+| Reasoning, text and tool call writing events | Passes them on unchanged |
+| `ResponseFinished` | Sends `RequestFinished`, then `MessageAdded` |
+| `ResponseFailed` | Sends `RequestFinished` with the error |
 
 ## A run that fails
 
@@ -82,6 +103,5 @@ RunFinished                          reason=failed, turns=1, error="Connection l
 ## To add later
 
 - Live progress from a running tool, with the shell tool.
-- Reasoning events, with the OpenAI adapter.
 - Cancelling, with the interactive frontend.
 - Events from outside the loop, such as compaction. Tau keeps these in its outer layer.

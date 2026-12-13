@@ -16,6 +16,9 @@ from harness.agent.events import (
 )
 from harness.ai.events import (
     ProviderEvent,
+    ReasoningDelta,
+    ReasoningFinished,
+    ReasoningStarted,
     TextDelta,
     TextFinished,
     TextStarted,
@@ -41,6 +44,9 @@ def test_events_survive_json_round_trip() -> None:
         MessageAdded(message=UserMessage(content="What does the README say?")),
         TurnStarted(number=1),
         RequestStarted(),
+        ReasoningStarted(),
+        ReasoningDelta(text="I should read it."),
+        ReasoningFinished(),
         TextStarted(),
         TextDelta(text="Let me look."),
         TextFinished(),

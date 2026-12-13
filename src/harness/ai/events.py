@@ -3,6 +3,9 @@
 A response arrives in small pieces. Each adapter turns its provider's stream into
 these events, so nothing above this layer sees a provider's own format:
 
+    ReasoningStarted
+      ReasoningDelta           "I should read it."
+    ReasoningFinished
     TextStarted
       TextDelta                "Let me "
       TextDelta                "look."
@@ -25,6 +28,28 @@ from pydantic import Field
 
 from harness.ai.base import DataModel
 from harness.ai.messages import AssistantMessage
+
+
+class ReasoningStarted(DataModel):
+    """The model has begun thinking. Only one block of reasoning is open at a time."""
+
+    type: Literal["reasoning_started"] = "reasoning_started"
+
+
+class ReasoningDelta(DataModel):
+    """The next piece of readable reasoning.
+
+    There may be none at all, because some providers hide the model's reasoning.
+    """
+
+    type: Literal["reasoning_delta"] = "reasoning_delta"
+    text: str
+
+
+class ReasoningFinished(DataModel):
+    """The model has stopped thinking, for now. It may think again later."""
+
+    type: Literal["reasoning_finished"] = "reasoning_finished"
 
 
 class TextStarted(DataModel):
@@ -115,7 +140,10 @@ class ResponseFailed(DataModel):
 
 
 type ProviderEvent = Annotated[
-    TextStarted
+    ReasoningStarted
+    | ReasoningDelta
+    | ReasoningFinished
+    | TextStarted
     | TextDelta
     | TextFinished
     | ToolCallWritingStarted

@@ -19,6 +19,9 @@ from pydantic import Field
 
 from harness.ai.base import DataModel
 from harness.ai.events import (
+    ReasoningDelta,
+    ReasoningFinished,
+    ReasoningStarted,
     TextDelta,
     TextFinished,
     TextStarted,
@@ -107,6 +110,9 @@ type AgentEvent = Annotated[
     | TurnFinished
     | RequestStarted
     | RequestFinished
+    | ReasoningStarted
+    | ReasoningDelta
+    | ReasoningFinished
     | TextStarted
     | TextDelta
     | TextFinished

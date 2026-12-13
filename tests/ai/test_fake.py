@@ -2,6 +2,9 @@ import pytest
 
 from harness.ai.events import (
     ProviderEvent,
+    ReasoningDelta,
+    ReasoningFinished,
+    ReasoningStarted,
     ResponseFailed,
     ResponseFinished,
     TextDelta,
@@ -12,7 +15,13 @@ from harness.ai.events import (
     ToolCallWritingStarted,
 )
 from harness.ai.fake import FakeProvider
-from harness.ai.messages import AssistantMessage, TextBlock, ToolCallBlock, UserMessage
+from harness.ai.messages import (
+    AssistantMessage,
+    ReasoningBlock,
+    TextBlock,
+    ToolCallBlock,
+    UserMessage,
+)
 from harness.ai.provider import ModelRequest, Provider
 
 REQUEST = ModelRequest(
@@ -29,6 +38,7 @@ async def test_streams_a_response_in_pieces() -> None:
         provider="fake",
         model="fake",
         content=(
+            ReasoningBlock(text="Read it."),
             TextBlock(text="Let me look."),
             ToolCallBlock(id="call_1", name="read", arguments={"path": "README.md"}),
         ),
@@ -37,6 +47,10 @@ async def test_streams_a_response_in_pieces() -> None:
     events = await collect(FakeProvider([message]))
 
     assert events == [
+        ReasoningStarted(),
+        ReasoningDelta(text="Read"),
+        ReasoningDelta(text=" it."),
+        ReasoningFinished(),
         TextStarted(),
         TextDelta(text="Let"),
         TextDelta(text=" me"),
@@ -61,6 +75,16 @@ async def test_deltas_add_up_to_the_exact_text() -> None:
 
     assert "".join(e.text for e in events if isinstance(e, TextDelta)) == text
     assert events[-1] == ResponseFinished(message=message, stop_reason="done")
+
+
+async def test_hidden_reasoning_starts_and_finishes_without_pieces() -> None:
+    message = AssistantMessage(
+        provider="fake", model="fake", content=(ReasoningBlock(text=""),)
+    )
+
+    events = await collect(FakeProvider([message]))
+
+    assert events[:-1] == [ReasoningStarted(), ReasoningFinished()]
 
 
 async def test_records_requests_and_replays_failures() -> None:

@@ -5,7 +5,11 @@ from harness.ai.events import (
     ResponseFailed,
     ResponseFinished,
     TextDelta,
-    ToolCallWriting,
+    TextFinished,
+    TextStarted,
+    ToolCallWritingDelta,
+    ToolCallWritingFinished,
+    ToolCallWritingStarted,
     Usage,
 )
 from harness.ai.messages import AssistantMessage, TextBlock, ToolCallBlock
@@ -20,8 +24,12 @@ def test_events_survive_json_round_trip() -> None:
         )
     )
     events: list[ProviderEvent] = [
+        TextStarted(),
         TextDelta(text="Let me look."),
-        ToolCallWriting(id="call_1", name="read"),
+        TextFinished(),
+        ToolCallWritingStarted(id="call_1", name="read"),
+        ToolCallWritingDelta(id="call_1", json_fragment='{"path": "README.md"}'),
+        ToolCallWritingFinished(id="call_1"),
         ResponseFinished(
             message=message,
             stop_reason="tool_calls",

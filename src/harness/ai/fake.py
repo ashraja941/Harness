@@ -1,5 +1,6 @@
 """A provider that replays prepared responses instead of calling a model."""
 
+import json
 import re
 from collections.abc import AsyncIterator, Iterable
 
@@ -8,7 +9,11 @@ from harness.ai.events import (
     ResponseFailed,
     ResponseFinished,
     TextDelta,
-    ToolCallWriting,
+    TextFinished,
+    TextStarted,
+    ToolCallWritingDelta,
+    ToolCallWritingFinished,
+    ToolCallWritingStarted,
 )
 from harness.ai.messages import AssistantMessage, TextBlock, ToolCallBlock
 from harness.ai.provider import ModelRequest
@@ -37,11 +42,18 @@ class FakeProvider:
 
         for block in response.content:
             if isinstance(block, TextBlock):
+                yield TextStarted()
                 # Split into words so that text arrives in pieces, like a real model.
                 for piece in re.findall(r"\s*\S+|\s+", block.text):
                     yield TextDelta(text=piece)
+                yield TextFinished()
             elif isinstance(block, ToolCallBlock):
-                yield ToolCallWriting(id=block.id, name=block.name)
+                yield ToolCallWritingStarted(id=block.id, name=block.name)
+                arguments = json.dumps(block.arguments)
+                for start in range(0, len(arguments), 10):
+                    fragment = arguments[start : start + 10]
+                    yield ToolCallWritingDelta(id=block.id, json_fragment=fragment)
+                yield ToolCallWritingFinished(id=block.id)
 
         yield ResponseFinished(
             message=response,

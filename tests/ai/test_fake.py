@@ -5,7 +5,11 @@ from harness.ai.events import (
     ResponseFailed,
     ResponseFinished,
     TextDelta,
-    ToolCallWriting,
+    TextFinished,
+    TextStarted,
+    ToolCallWritingDelta,
+    ToolCallWritingFinished,
+    ToolCallWritingStarted,
 )
 from harness.ai.fake import FakeProvider
 from harness.ai.messages import AssistantMessage, TextBlock, ToolCallBlock, UserMessage
@@ -31,10 +35,16 @@ async def test_streams_a_response_in_pieces() -> None:
     events = await collect(FakeProvider([message]))
 
     assert events == [
+        TextStarted(),
         TextDelta(text="Let"),
         TextDelta(text=" me"),
         TextDelta(text=" look."),
-        ToolCallWriting(id="call_1", name="read"),
+        TextFinished(),
+        ToolCallWritingStarted(id="call_1", name="read"),
+        ToolCallWritingDelta(id="call_1", json_fragment='{"path": "'),
+        ToolCallWritingDelta(id="call_1", json_fragment='README.md"'),
+        ToolCallWritingDelta(id="call_1", json_fragment="}"),
+        ToolCallWritingFinished(id="call_1"),
         ResponseFinished(message=message, stop_reason="tool_calls"),
     ]
 

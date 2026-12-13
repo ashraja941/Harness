@@ -1,0 +1,72 @@
+"""The agent: remembers the conversation and starts runs."""
+
+from collections.abc import AsyncIterator, Sequence
+
+from harness.agent.events import AgentEvent, MessageAdded
+from harness.agent.loop import run_loop
+from harness.agent.tools import Tool
+from harness.ai.messages import Message
+from harness.ai.provider import Effort, Provider
+
+
+class Agent:
+    """One conversation with a model.
+
+    The loop does a single run and forgets it. This keeps the history, so that each
+    run knows about the ones before it.
+    """
+
+    def __init__(
+        self,
+        *,
+        provider: Provider,
+        model: str,
+        system: str,
+        tools: Sequence[Tool] = (),
+        history: Sequence[Message] = (),
+        max_turns: int = 50,
+        effort: Effort | None = None,
+        max_output_tokens: int | None = None,
+    ) -> None:
+        self._provider = provider
+        self._model = model
+        self._system = system
+        self._tools = tuple(tools)
+        self._history = list(history)
+        self._max_turns = max_turns
+        self._effort = effort
+        self._max_output_tokens = max_output_tokens
+        self._running = False
+
+    @property
+    def history(self) -> tuple[Message, ...]:
+        """Every message so far. It only grows, through MessageAdded events."""
+        return tuple(self._history)
+
+    async def run(self, prompt: str) -> AsyncIterator[AgentEvent]:
+        """Work on a prompt until the agent stops, reporting everything it does.
+
+        Read the events to the end: the work only moves forward as they are read.
+        """
+        if self._running:
+            raise RuntimeError("The agent is already working on a prompt")
+
+        self._running = True
+        try:
+            async for event in run_loop(
+                provider=self._provider,
+                model=self._model,
+                system=self._system,
+                tools=self._tools,
+                history=self._history,
+                prompt=prompt,
+                max_turns=self._max_turns,
+                effort=self._effort,
+                max_output_tokens=self._max_output_tokens,
+            ):
+                # Before passing it on, so the history is never behind the frontend.
+                if isinstance(event, MessageAdded):
+                    self._history.append(event.message)
+                yield event
+        finally:
+            self._running = False

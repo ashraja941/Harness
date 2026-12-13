@@ -1,0 +1,114 @@
+import pytest
+from pydantic import JsonValue
+
+from harness.agent.agent import Agent
+from harness.agent.events import MessageAdded, RunFinished, RunStarted
+from harness.agent.tools import Tool
+from harness.ai.events import ResponseFailed
+from harness.ai.fake import FakeProvider
+from harness.ai.messages import (
+    AssistantMessage,
+    Message,
+    TextBlock,
+    ToolCallBlock,
+    ToolResultMessage,
+    UserMessage,
+)
+from harness.ai.tools import ToolSpec
+
+
+def answer(text: str) -> AssistantMessage:
+    return AssistantMessage(
+        provider="fake", model="fake", content=(TextBlock(text=text),)
+    )
+
+
+def make_agent(provider: FakeProvider, history: tuple[Message, ...] = ()) -> Agent:
+    async def read(arguments: dict[str, JsonValue]) -> str:
+        return "# Harness"
+
+    spec = ToolSpec(name="read", description="", parameters={})
+    return Agent(
+        provider=provider,
+        model="fake",
+        system="Be helpful.",
+        tools=[Tool(spec=spec, run=read)],
+        history=history,
+    )
+
+
+async def finish(agent: Agent, prompt: str) -> None:
+    async for _ in agent.run(prompt):
+        pass
+
+
+async def test_second_run_remembers_the_first() -> None:
+    provider = FakeProvider([answer("One."), answer("Two.")])
+    agent = make_agent(provider)
+
+    await finish(agent, "first")
+    await finish(agent, "second")
+
+    assert provider.requests[1].messages == (
+        UserMessage(content="first"),
+        answer("One."),
+        UserMessage(content="second"),
+    )
+    assert agent.history == (*provider.requests[1].messages, answer("Two."))
+
+
+async def test_history_is_up_to_date_when_each_message_arrives() -> None:
+    call = ToolCallBlock(id="call_1", name="read", arguments={})
+    asks = AssistantMessage(provider="fake", model="fake", content=(call,))
+    agent = make_agent(FakeProvider([asks, answer("Done.")]))
+    added: list[Message] = []
+
+    async for event in agent.run("go"):
+        if isinstance(event, MessageAdded):
+            added.append(event.message)
+        assert agent.history == tuple(added)
+
+    assert added == [
+        UserMessage(content="go"),
+        asks,
+        ToolResultMessage(tool_call_id="call_1", content="# Harness"),
+        answer("Done."),
+    ]
+
+
+async def test_can_start_from_an_existing_history() -> None:
+    earlier = (UserMessage(content="first"), answer("One."))
+    provider = FakeProvider([answer("Two.")])
+    agent = make_agent(provider, history=earlier)
+
+    await finish(agent, "second")
+
+    assert provider.requests[0].messages == (*earlier, UserMessage(content="second"))
+
+
+async def test_only_one_run_at_a_time() -> None:
+    agent = make_agent(FakeProvider([answer("One."), answer("Two.")]))
+    first = agent.run("first")
+    assert await anext(first) == RunStarted()
+
+    with pytest.raises(RuntimeError, match="already working"):
+        await finish(agent, "second")
+
+    # Being refused does not disturb the run that is in progress.
+    events = [event async for event in first]
+    assert events[-1] == RunFinished(reason="done", turns=1)
+    assert agent.history == (UserMessage(content="first"), answer("One."))
+
+
+async def test_can_run_again_after_a_failure() -> None:
+    failure = ResponseFailed(error="Connection lost", retryable=True)
+    agent = make_agent(FakeProvider([failure, answer("Back.")]))
+
+    await finish(agent, "first")
+    await finish(agent, "second")
+
+    assert agent.history == (
+        UserMessage(content="first"),
+        UserMessage(content="second"),
+        answer("Back."),
+    )

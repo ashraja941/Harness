@@ -20,7 +20,14 @@ roadmap.
 - Frontends only receive events and send commands. They never reach into the loop.
 - Events, commands and messages are Pydantic models that survive a JSON round trip.
 - Only provider adapters know a provider's wire format.
+- When adding a provider, record its prompt order and caching rules in
+  `docs/context-notes.md`, with a link to the docs they came from.
 - Never write API keys or auth headers to traces, logs or sessions.
+
+## Ideas for later
+
+The owner wants to think through how best to build what we send to the model. Until
+the basic data flow works, do not optimize it. Add ideas to `docs/context-notes.md`.
 
 ## Checks
 

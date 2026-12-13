@@ -13,17 +13,9 @@ These types belong to no provider. Each adapter converts them to its own format.
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import Field, JsonValue
 
-
-class DataModel(BaseModel):
-    """Base for plain data that can be saved or sent as JSON.
-
-    Unknown fields are rejected so typos fail loudly. Fields cannot be reassigned,
-    because history should only grow, never change.
-    """
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
+from harness.ai.base import DataModel
 
 
 class TextBlock(DataModel):

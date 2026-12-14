@@ -15,6 +15,7 @@ settle its open questions with the owner. Update the plan when a milestone ends.
 - The owner may edit, move or rewrite anything. Re-read files before continuing and
   build on their version.
 - Add a dependency only in the commit that needs it.
+- Name functions that build something `create_...`, not `make_...`.
 
 ## Architecture rules
 

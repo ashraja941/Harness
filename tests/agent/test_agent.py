@@ -23,7 +23,7 @@ def answer(text: str) -> AssistantMessage:
     )
 
 
-def make_agent(provider: FakeProvider, history: tuple[Message, ...] = ()) -> Agent:
+def create_agent(provider: FakeProvider, history: tuple[Message, ...] = ()) -> Agent:
     async def read(arguments: dict[str, JsonValue]) -> str:
         return "# Harness"
 
@@ -44,7 +44,7 @@ async def finish(agent: Agent, prompt: str) -> None:
 
 async def test_second_run_remembers_the_first() -> None:
     provider = FakeProvider([answer("One."), answer("Two.")])
-    agent = make_agent(provider)
+    agent = create_agent(provider)
 
     await finish(agent, "first")
     await finish(agent, "second")
@@ -60,7 +60,7 @@ async def test_second_run_remembers_the_first() -> None:
 async def test_history_is_up_to_date_when_each_message_arrives() -> None:
     call = ToolCallBlock(id="call_1", name="read", arguments={})
     asks = AssistantMessage(provider="fake", model="fake", content=(call,))
-    agent = make_agent(FakeProvider([asks, answer("Done.")]))
+    agent = create_agent(FakeProvider([asks, answer("Done.")]))
     added: list[Message] = []
 
     async for event in agent.run("go"):
@@ -79,7 +79,7 @@ async def test_history_is_up_to_date_when_each_message_arrives() -> None:
 async def test_can_start_from_an_existing_history() -> None:
     earlier = (UserMessage(content="first"), answer("One."))
     provider = FakeProvider([answer("Two.")])
-    agent = make_agent(provider, history=earlier)
+    agent = create_agent(provider, history=earlier)
 
     await finish(agent, "second")
 
@@ -87,7 +87,7 @@ async def test_can_start_from_an_existing_history() -> None:
 
 
 async def test_only_one_run_at_a_time() -> None:
-    agent = make_agent(FakeProvider([answer("One."), answer("Two.")]))
+    agent = create_agent(FakeProvider([answer("One."), answer("Two.")]))
     first = agent.run("first")
     assert await anext(first) == RunStarted()
 
@@ -102,7 +102,7 @@ async def test_only_one_run_at_a_time() -> None:
 
 async def test_can_run_again_after_a_failure() -> None:
     failure = ResponseFailed(error="Connection lost", retryable=True)
-    agent = make_agent(FakeProvider([failure, answer("Back.")]))
+    agent = create_agent(FakeProvider([failure, answer("Back.")]))
 
     await finish(agent, "first")
     await finish(agent, "second")

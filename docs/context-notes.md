@@ -57,6 +57,9 @@ Fill this in as each adapter is built. Check the docs again at that point.
 ### Sending less
 - [ ] Shorten long tool results before they are first sent, never afterwards. How much
       to keep, and from which end?
+- [ ] Should `read` show line numbers? They help the model point to a place in a file,
+      but cost tokens on every line and can get copied into edits by mistake. Left out
+      for now. Tau leaves them out too, Claude Code includes them. Test both.
 - [ ] Avoid sending the same file twice when it is read again.
 - [ ] Decide how much text each tool description is worth.
 - [ ] Load rarely used tools only when needed.

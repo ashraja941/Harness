@@ -60,10 +60,17 @@ Talk to it, and let it explore but not change anything.
 
 - Commands from the frontend: prompt and cancel
 - An interactive terminal frontend
-- Tools to list and search files, and limits on how much `read` returns
+- Tools to list and search files, with the same folder and `.env` rules as `read`
+- Better reading. Today `read` returns a whole text file or refuses it:
+  - **Part of a file:** let the model choose where to start and how many lines it wants,
+    and tell it how much is left. Today, files over 100 KB are refused.
+  - **Types of file:** today, anything that is not UTF-8 text gets the same "not a text
+    file" error. Recognize common types, such as images, PDFs and notebooks, then decide
+    for each one whether to read it, convert it, or explain why not. Also decide what to
+    do with text in other encodings, such as UTF-16.
 
-**Decide:** What happens to half a reply after a cancel? How does `read` handle a file
-that is too big?
+**Decide:** What happens to half a reply after a cancel? How much does `read` return when
+the model does not say? Which types of file are worth supporting?
 
 **Done when:** we can ask several questions in a row about a repo we do not know, and
 stop it halfway without breaking anything.
@@ -75,6 +82,8 @@ The first version that is useful for real work.
 - Asking the user for approval
 - `write` and `edit`
 - A shell tool with live output and a time limit
+- `.env` files: `read` refuses them for now. Let the user approve it instead, and make
+  sure the shell tool cannot be used to get around it
 
 **Decide:** What needs approval, and what can be remembered? How does `edit` find the
 place to change? Which shell do we use on Windows?

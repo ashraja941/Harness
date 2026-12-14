@@ -28,8 +28,9 @@ ai          messages, tool specs, provider events, model adapters
 
 ## Status
 
-Nothing usable yet. [docs/plan.md](docs/plan.md) has the direction, the milestones and
-where we are.
+It cannot talk to a real model yet. `uv run harness --demo` runs a scripted conversation
+and prints every event. [docs/plan.md](docs/plan.md) has the direction, the milestones
+and where we are.
 
 ## Development
 
@@ -37,7 +38,7 @@ Requires [uv](https://docs.astral.sh/uv/).
 
 ```text
 uv sync
-uv run harness
+uv run harness --demo
 uv run pytest
 uv run ruff check .
 uv run ruff format .

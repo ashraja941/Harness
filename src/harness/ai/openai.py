@@ -1,0 +1,379 @@
+"""The OpenAI adapter, using the Responses API.
+
+This is the only file that knows OpenAI's format. It does three things:
+
+1. `create_request_body` turns our ModelRequest into the JSON OpenAI expects.
+2. `StreamReader` turns OpenAI's stream events into our ProviderEvents.
+3. `OpenAIProvider` sends the request and passes each event to the reader.
+
+Notes on prompt order and caching are in docs/context-notes.md.
+"""
+
+import json
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+from pydantic import JsonValue
+
+from harness.ai.events import (
+    ProviderEvent,
+    ReasoningDelta,
+    ReasoningFinished,
+    ReasoningStarted,
+    ResponseFailed,
+    ResponseFinished,
+    TextDelta,
+    TextFinished,
+    TextStarted,
+    ToolCallWritingDelta,
+    ToolCallWritingFinished,
+    ToolCallWritingStarted,
+    Usage,
+)
+from harness.ai.messages import (
+    AssistantBlock,
+    AssistantMessage,
+    Message,
+    ReasoningBlock,
+    TextBlock,
+    ToolCallBlock,
+    ToolResultMessage,
+    UserMessage,
+)
+from harness.ai.provider import ModelRequest
+
+PROVIDER_NAME = "openai"
+API_URL = "https://api.openai.com/v1/responses"
+
+# Reasoning models can think for minutes before the next event arrives.
+TIMEOUT = httpx.Timeout(10.0, read=300.0)
+
+
+class OpenAIProvider:
+    """Streams responses from OpenAI.
+
+    `transport` lets tests answer requests themselves instead of using the network.
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        url: str = API_URL,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._api_key = api_key
+        self._url = url
+        self._transport = transport
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
+        reader = StreamReader(request.model)
+        headers = {"Authorization": f"Bearer {self._api_key}"}
+        try:
+            async with (
+                httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT) as client,
+                client.stream(
+                    "POST",
+                    self._url,
+                    json=create_request_body(request),
+                    headers=headers,
+                ) as response,
+            ):
+                if response.status_code != 200:
+                    await response.aread()
+                    yield _failure_from_status(response)
+                    return
+                async for data in _read_server_sent_events(response):
+                    for event in reader.read(data):
+                        yield event
+                    if reader.finished:
+                        return
+            failure = ResponseFailed(
+                error="OpenAI stopped sending before the response was complete.",
+                retryable=True,
+            )
+        except httpx.TransportError as error:
+            failure = ResponseFailed(
+                error=f"Could not talk to OpenAI. {type(error).__name__}: {error}",
+                retryable=True,
+            )
+
+        for event in reader.close_open_blocks():
+            yield event
+        yield failure
+
+
+# 1. Our request -> OpenAI's JSON
+
+
+def create_request_body(request: ModelRequest) -> dict[str, JsonValue]:
+    """The JSON for one request to POST /v1/responses."""
+    reasoning: dict[str, JsonValue] = {"summary": "auto"}
+    if request.effort is not None:
+        reasoning["effort"] = request.effort
+
+    body: dict[str, JsonValue] = {
+        "model": request.model,
+        "instructions": request.system,
+        "input": [item for m in request.messages for item in _to_input_items(m)],
+        "tools": [
+            {
+                "type": "function",
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": tool.parameters,
+                # Strict mode needs every field to be required, which ours are not.
+                "strict": False,
+            }
+            for tool in request.tools
+        ],
+        "reasoning": reasoning,
+        "stream": True,
+        # Keep nothing on OpenAI's side. We send the whole conversation every time,
+        # so reasoning has to come back to us, encrypted, to be sent again.
+        "store": False,
+        "include": ["reasoning.encrypted_content"],
+    }
+    if request.max_output_tokens is not None:
+        body["max_output_tokens"] = request.max_output_tokens
+    return body
+
+
+def _to_input_items(message: Message) -> list[JsonValue]:
+    """One of our messages as OpenAI input items. An assistant message can be many."""
+    if isinstance(message, UserMessage):
+        return [{"type": "message", "role": "user", "content": message.content}]
+    if isinstance(message, ToolResultMessage):
+        return [
+            {
+                "type": "function_call_output",
+                "call_id": message.tool_call_id,
+                "output": message.content,
+            }
+        ]
+
+    # Only our own provider_data can be sent back. Reasoning from another provider
+    # is dropped, because OpenAI could not read it.
+    ours = message.provider == PROVIDER_NAME
+    items: list[JsonValue] = []
+    for block in message.content:
+        if isinstance(block, ReasoningBlock):
+            if ours and block.provider_data is not None:
+                items.append(block.provider_data)
+        elif isinstance(block, TextBlock):
+            item: dict[str, JsonValue] = {
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": block.text}],
+            }
+            if ours and block.provider_data is not None:
+                item.update(block.provider_data)
+            items.append(item)
+        else:
+            items.append(
+                {
+                    "type": "function_call",
+                    "call_id": block.id,
+                    "name": block.name,
+                    "arguments": json.dumps(block.arguments),
+                }
+            )
+    return items
+
+
+# 2. OpenAI's stream -> our events
+
+
+class StreamReader:
+    """Reads OpenAI's stream events, one at a time, for one response.
+
+    OpenAI sends each part of the response as an "output item": a reasoning item, a
+    message or a function call. Each is announced, filled in piece by piece, and then
+    sent again in full when it is done. We stream the pieces for live display, and
+    build the final message only from the full items.
+    """
+
+    def __init__(self, model: str) -> None:
+        self._model = model
+        self._blocks: list[AssistantBlock] = []
+        self._open: dict[str, ProviderEvent] = {}
+        """The event that will finish each open item, by OpenAI's item id."""
+        self._call_ids: dict[str, str] = {}
+        """Function calls have two ids. We use `call_id`; deltas only give `item_id`."""
+        self.finished = False
+
+    def read(self, data: dict[str, Any]) -> list[ProviderEvent]:
+        """The events for one OpenAI stream event. Unknown events are ignored."""
+        match data.get("type"):
+            case "response.output_item.added":
+                return self._start_item(data["item"])
+            case "response.reasoning_summary_text.delta":
+                return [ReasoningDelta(text=data["delta"])]
+            case "response.output_text.delta":
+                return [TextDelta(text=data["delta"])]
+            case "response.function_call_arguments.delta":
+                call_id = self._call_ids[data["item_id"]]
+                return [ToolCallWritingDelta(id=call_id, json_fragment=data["delta"])]
+            case "response.output_item.done":
+                return self._finish_item(data["item"])
+            case "response.completed" | "response.incomplete":
+                return self._finish_response(data["response"])
+            case "response.failed":
+                error = data["response"].get("error") or {}
+                return self._fail(error.get("message", "unknown error"), error)
+            case "error":
+                return self._fail(data.get("message", "unknown error"), data)
+            case _:
+                return []
+
+    def close_open_blocks(self) -> list[ProviderEvent]:
+        """Finish everything that started, for when the stream breaks off."""
+        events = list(self._open.values())
+        self._open.clear()
+        return events
+
+    def _start_item(self, item: dict[str, Any]) -> list[ProviderEvent]:
+        match item["type"]:
+            case "reasoning":
+                self._open[item["id"]] = ReasoningFinished()
+                return [ReasoningStarted()]
+            case "message":
+                self._open[item["id"]] = TextFinished()
+                return [TextStarted()]
+            case "function_call":
+                call_id = item["call_id"]
+                self._call_ids[item["id"]] = call_id
+                self._open[item["id"]] = ToolCallWritingFinished(id=call_id)
+                return [ToolCallWritingStarted(id=call_id, name=item["name"])]
+            case _:
+                return []
+
+    def _finish_item(self, item: dict[str, Any]) -> list[ProviderEvent]:
+        ending = self._open.pop(item["id"], None)
+        match item["type"]:
+            case "reasoning":
+                summary = [part["text"] for part in item.get("summary", [])]
+                # The whole item, encrypted reasoning included, goes back unchanged.
+                self._blocks.append(
+                    ReasoningBlock(text="\n\n".join(summary), provider_data=item)
+                )
+            case "message":
+                text = "".join(
+                    part["text"]
+                    for part in item["content"]
+                    if part["type"] == "output_text"
+                )
+                # Newer models label messages with a phase, and want it sent back.
+                phase = item.get("phase")
+                self._blocks.append(
+                    TextBlock(
+                        text=text,
+                        provider_data={"phase": phase} if phase else None,
+                    )
+                )
+            case "function_call":
+                try:
+                    arguments = json.loads(item["arguments"])
+                except json.JSONDecodeError:
+                    arguments = None
+                if not isinstance(arguments, dict):
+                    # The loop could not run this call, so the response is no use.
+                    events = [ending] if ending else []
+                    return events + self._fail(
+                        f"The {item['name']} call's arguments are not a JSON object.",
+                        {"code": "server_error"},
+                    )
+                self._blocks.append(
+                    ToolCallBlock(
+                        id=item["call_id"], name=item["name"], arguments=arguments
+                    )
+                )
+        return [ending] if ending else []
+
+    def _finish_response(self, response: dict[str, Any]) -> list[ProviderEvent]:
+        self.finished = True
+        events = self.close_open_blocks()
+        message = AssistantMessage(
+            provider=PROVIDER_NAME, model=self._model, content=tuple(self._blocks)
+        )
+
+        if response.get("status") == "incomplete":
+            reason = (response.get("incomplete_details") or {}).get("reason")
+            if reason != "max_output_tokens":
+                return events + [
+                    ResponseFailed(
+                        error=f"OpenAI stopped the response early: {reason}.",
+                        retryable=False,
+                    )
+                ]
+            stop_reason = "max_tokens"
+        else:
+            stop_reason = "tool_calls" if message.tool_calls else "done"
+
+        return events + [
+            ResponseFinished(
+                message=message,
+                stop_reason=stop_reason,
+                usage=_read_usage(response.get("usage")),
+            )
+        ]
+
+    def _fail(self, error: str, details: dict[str, Any]) -> list[ProviderEvent]:
+        self.finished = True
+        return self.close_open_blocks() + [
+            ResponseFailed(
+                error=f"OpenAI: {error}", retryable=_is_retryable(details.get("code"))
+            )
+        ]
+
+
+def _read_usage(usage: dict[str, Any] | None) -> Usage | None:
+    if usage is None:
+        return None
+    return Usage(
+        input_tokens=usage["input_tokens"],
+        cached_input_tokens=(usage.get("input_tokens_details") or {}).get(
+            "cached_tokens"
+        ),
+        output_tokens=usage["output_tokens"],
+    )
+
+
+async def _read_server_sent_events(
+    response: httpx.Response,
+) -> AsyncIterator[dict[str, Any]]:
+    """The JSON in each `data:` line of a stream of server-sent events.
+
+    OpenAI puts each event on a single `data:` line, so the other lines, such as
+    `event:` and the blank line between events, can be skipped.
+    """
+    async for line in response.aiter_lines():
+        if line.startswith("data:"):
+            yield json.loads(line.removeprefix("data:"))
+
+
+# Errors
+
+
+def _failure_from_status(response: httpx.Response) -> ResponseFailed:
+    """Explain a reply that was an error instead of a stream."""
+    try:
+        error = response.json().get("error") or {}
+    except ValueError:
+        error = {}
+    message = error.get("message") or response.text or "no details"
+    code = error.get("code")
+
+    # 429 also means "no credit left", which waiting will not fix.
+    retryable = response.status_code in (408, 409, 429) or response.status_code >= 500
+    if code == "insufficient_quota":
+        retryable = False
+    return ResponseFailed(
+        error=f"OpenAI answered {response.status_code}: {message}", retryable=retryable
+    )
+
+
+def _is_retryable(code: object) -> bool:
+    """Whether an error code from inside a stream is a temporary problem."""
+    return code in ("server_error", "rate_limit_exceeded", "server_is_overloaded")

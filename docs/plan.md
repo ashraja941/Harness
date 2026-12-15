@@ -18,10 +18,13 @@ context fills up.
 
 ## Where we are
 
-**Finished:** the types. Messages, provider events, agent events, the provider interface
-and a fake provider.
+**Finished:** the types, and milestone 1. `uv run harness --demo` runs a scripted
+conversation and prints every event.
 
-**Next:** milestone 1.
+**Next:** milestone 2, a real model.
+
+Each milestone builds the basic version first and checks it against "Done when". Extras
+come after that, in their own small changes.
 
 ## Milestones
 
@@ -34,22 +37,62 @@ The whole data flow from prompt to answer, with a fake model.
 - A basic `read` tool
 - A frontend that prints every event
 
-**Decide:** Does one failing tool stop the others? What is the turn limit?
+**Decided:**
+
+- A failing tool does not stop the others. Its error goes back to the model as the
+  tool's result, and the model decides what to do.
+- Tools run one at a time, in the order the model asked for them.
+- The turn limit is 50 by default. Reaching it ends the run with `turn_limit`.
+- A test checks that imports only point down the layers.
 
 **Done when:** one command runs a scripted conversation and prints the sequence shown in
-`docs/events.md`.
+`docs/events.md`. ✅
 
 ### 2. A real model
 
-Swap the fake for OpenAI without changing anything above it.
+Swap the fake for OpenAI without changing anything above it. All the new code lives in
+one adapter in `ai`, plus a few lines in `cli.py` to choose it.
 
-- Build the request
-- Read the stream
-- `--trace`, which saves every request and response
-- Settings: API key, model, effort
-- Retries for temporary failures
+**Basic version, in this order:**
 
-**Decide:** Which model is the default? Where do settings live?
+1. **Build the request.** A function that turns a `ModelRequest` into the JSON OpenAI
+   expects. No network: tests compare its output with JSON we write by hand.
+2. **Read the stream.** A function that turns OpenAI's stream events into our
+   `ProviderEvent`s. Tests feed it a stream recorded once from the real API, saved in
+   `tests/`, so they never need a key.
+3. **Send it.** The provider class: post the request with `httpx` and pass each line of
+   the reply to step 2. Expected problems, such as a bad key or a lost connection,
+   become `ResponseFailed`.
+4. **Settings.** The API key comes only from `OPENAI_API_KEY`. The model and effort
+   are flags with defaults.
+5. **Ask a question.** `uv run harness "question"` sends one prompt to the real model
+   with the `read` tool and prints the events. `--demo` keeps working.
+
+At this point we check the first half of "Done when": it answers a question about this
+repo using `read`.
+
+**Then, one at a time:**
+
+6. **`--trace`.** Save every request and response to a file, without the key or auth
+   headers.
+7. **Retries.** Try again after temporary failures, such as rate limits and server
+   errors, with a short wait that grows each time. Never retry a bad key or a bad
+   request.
+8. **Clear errors.** Turn OpenAI's error replies into messages a person can act on.
+
+**Status:** steps 1 to 5 are written and tested with recorded-style streams. They
+still need a first run against the real API.
+
+**Decided:**
+
+- The Responses API. Newer models refuse tools with reasoning on Chat Completions.
+- `gpt-6-luna` is the default model: OpenAI's cheapest, at $0.10 in and $0.50 out per
+  million tokens. `--model` picks another, such as `gpt-6.3-astra`.
+- Settings are flags, plus `OPENAI_API_KEY` from the environment or a `.env` file in
+  the current folder. The shell wins over the file.
+- The fake provider stays, for tests and `--demo`.
+
+**Still to decide:** How many retries, and how long do we wait?
 
 **Done when:** it answers a question about this repo using `read`, and we can open the
 trace and explain every part of it.

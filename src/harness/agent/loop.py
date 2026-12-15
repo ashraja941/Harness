@@ -21,15 +21,12 @@ from harness.agent.events import (
 )
 from harness.agent.tools import Tool, ToolError
 from harness.ai.events import (
+    BlockFinished,
+    BlockStarted,
     ProviderEvent,
-    ReasoningFinished,
-    ReasoningStarted,
     ResponseFailed,
     ResponseOutcome,
-    TextFinished,
-    TextStarted,
-    ToolCallWritingFinished,
-    ToolCallWritingStarted,
+    create_ending,
 )
 from harness.ai.messages import Message, ToolCallBlock, ToolResultMessage, UserMessage
 from harness.ai.provider import Effort, ModelRequest, Provider
@@ -67,8 +64,6 @@ async def run_loop(
 
     for turn in range(1, max_turns + 1):
         yield TurnStarted(number=turn)
-
-        # 1. Ask the model what to do, passing its events on as they arrive.
         request = ModelRequest(
             model=model,
             system=system,
@@ -77,53 +72,74 @@ async def run_loop(
             effort=effort,
             max_output_tokens=max_output_tokens,
         )
-        yield RequestStarted()
-        response: ResponseOutcome | None = None
-        async for event in _stream_safely(provider, request):
-            if isinstance(event, ResponseOutcome):
-                response = event
-            else:
-                yield event
-        assert response is not None, "_stream_safely always ends with a response"
-
-        if isinstance(response, ResponseFailed):
-            yield RequestFinished(error=response.error)
-            yield TurnFinished(number=turn)
-            yield RunFinished(reason="failed", turns=turn, error=response.error)
-            return
-
-        yield RequestFinished(usage=response.usage)
-        reply = response.message
-        messages.append(reply)
-        yield MessageAdded(message=reply)
-
-        # 2. Stop if the reply was cut off. Its tool calls may be incomplete, so they
-        #    must not run, but providers reject a history where a call has no result.
-        if response.stop_reason == "max_tokens":
-            for call in reply.tool_calls:
-                yield MessageAdded(
-                    message=_error_result(call, "Not run: the reply was cut off.")
-                )
-            yield TurnFinished(number=turn)
-            yield RunFinished(reason="max_tokens", turns=turn)
-            return
-
-        # 3. Stop if the model asked for nothing. This reply is the final answer.
-        if not reply.tool_calls:
-            yield TurnFinished(number=turn)
-            yield RunFinished(reason="done", turns=turn)
-            return
-
-        # 4. Run the tools, one at a time, and go round again with their results.
-        for call in reply.tool_calls:
-            yield ToolStarted(call=call)
-            result = await _run_tool(call, tools_by_name)
-            yield ToolFinished(result=result)
-            messages.append(result)
-            yield MessageAdded(message=result)
+        stop: RunFinished | None = None
+        async for event in _take_turn(turn, provider, request, tools_by_name):
+            if isinstance(event, RunFinished):
+                stop = event
+                continue
+            if isinstance(event, MessageAdded):
+                messages.append(event.message)
+            yield event
+        # The only place a turn ends, so every way out of one closes it.
         yield TurnFinished(number=turn)
+        if stop is not None:
+            yield stop
+            return
 
     yield RunFinished(reason="turn_limit", turns=max_turns)
+
+
+async def _take_turn(
+    turn: int,
+    provider: Provider,
+    request: ModelRequest,
+    tools: Mapping[str, Tool],
+) -> AsyncIterator[AgentEvent]:
+    """Do one turn: ask the model, then run the tools it asked for.
+
+    If the run should stop after this turn, the last event is the RunFinished to send.
+    It is held back by the caller until the turn has been closed.
+    """
+    # 1. Ask the model what to do, passing its events on as they arrive.
+    yield RequestStarted()
+    response: ResponseOutcome | None = None
+    async for event in _stream_safely(provider, request):
+        if isinstance(event, ResponseOutcome):
+            response = event
+        else:
+            yield event
+    assert response is not None, "_stream_safely always ends with a response"
+
+    if isinstance(response, ResponseFailed):
+        yield RequestFinished(error=response.error)
+        yield RunFinished(reason="failed", turns=turn, error=response.error)
+        return
+
+    yield RequestFinished(usage=response.usage)
+    reply = response.message
+    yield MessageAdded(message=reply)
+
+    # 2. Stop if the reply was cut off. Its tool calls may be incomplete, so they
+    #    must not run, but providers reject a history where a call has no result.
+    if response.stop_reason == "max_tokens":
+        for call in reply.tool_calls:
+            yield MessageAdded(
+                message=_error_result(call, "Not run: the reply was cut off.")
+            )
+        yield RunFinished(reason="max_tokens", turns=turn)
+        return
+
+    # 3. Stop if the model asked for nothing. This reply is the final answer.
+    if not reply.tool_calls:
+        yield RunFinished(reason="done", turns=turn)
+        return
+
+    # 4. Run the tools, one at a time. The next turn sends their results.
+    for call in reply.tool_calls:
+        yield ToolStarted(call=call)
+        result = await _run_tool(call, tools)
+        yield ToolFinished(result=result)
+        yield MessageAdded(message=result)
 
 
 async def _run_tool(
@@ -161,19 +177,15 @@ async def _stream_safely(
     is a ResponseFinished or ResponseFailed.
     """
     response: ResponseOutcome | None = None
-    unsent_endings: list[ProviderEvent] = []
+    unsent_endings: list[BlockFinished] = []
     try:
         async for event in provider.stream(request):
             if isinstance(event, ResponseOutcome):
                 response = event
                 continue
 
-            if isinstance(event, ReasoningStarted):
-                unsent_endings.append(ReasoningFinished())
-            elif isinstance(event, TextStarted):
-                unsent_endings.append(TextFinished())
-            elif isinstance(event, ToolCallWritingStarted):
-                unsent_endings.append(ToolCallWritingFinished(id=event.id))
+            if isinstance(event, BlockStarted):
+                unsent_endings.append(create_ending(event))
             elif event in unsent_endings:
                 unsent_endings.remove(event)
             yield event

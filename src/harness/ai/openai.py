@@ -17,19 +17,18 @@ import httpx
 from pydantic import JsonValue
 
 from harness.ai.events import (
+    BlockStarted,
     ProviderEvent,
     ReasoningDelta,
-    ReasoningFinished,
     ReasoningStarted,
     ResponseFailed,
     ResponseFinished,
     TextDelta,
-    TextFinished,
     TextStarted,
     ToolCallWritingDelta,
-    ToolCallWritingFinished,
     ToolCallWritingStarted,
     Usage,
+    create_ending,
 )
 from harness.ai.messages import (
     AssistantBlock,
@@ -197,8 +196,8 @@ class StreamReader:
     def __init__(self, model: str) -> None:
         self._model = model
         self._blocks: list[AssistantBlock] = []
-        self._open: dict[str, ProviderEvent] = {}
-        """The event that will finish each open item, by OpenAI's item id."""
+        self._open: dict[str, BlockStarted] = {}
+        """The event that opened each item still open, by OpenAI's item id."""
         self._call_ids: dict[str, str] = {}
         """Function calls have two ids. We use `call_id`; deltas only give `item_id`."""
         self.finished = False
@@ -228,29 +227,32 @@ class StreamReader:
                 return []
 
     def close_open_blocks(self) -> list[ProviderEvent]:
-        """Finish everything that started, for when the stream breaks off."""
-        events = list(self._open.values())
+        """Finish everything that started, from the inside out, for when the stream
+        breaks off."""
+        events: list[ProviderEvent] = [
+            create_ending(started) for started in reversed(self._open.values())
+        ]
         self._open.clear()
         return events
 
     def _start_item(self, item: dict[str, Any]) -> list[ProviderEvent]:
+        started: BlockStarted
         match item["type"]:
             case "reasoning":
-                self._open[item["id"]] = ReasoningFinished()
-                return [ReasoningStarted()]
+                started = ReasoningStarted()
             case "message":
-                self._open[item["id"]] = TextFinished()
-                return [TextStarted()]
+                started = TextStarted()
             case "function_call":
-                call_id = item["call_id"]
-                self._call_ids[item["id"]] = call_id
-                self._open[item["id"]] = ToolCallWritingFinished(id=call_id)
-                return [ToolCallWritingStarted(id=call_id, name=item["name"])]
+                self._call_ids[item["id"]] = item["call_id"]
+                started = ToolCallWritingStarted(id=item["call_id"], name=item["name"])
             case _:
                 return []
+        self._open[item["id"]] = started
+        return [started]
 
     def _finish_item(self, item: dict[str, Any]) -> list[ProviderEvent]:
-        ending = self._open.pop(item["id"], None)
+        started = self._open.pop(item["id"], None)
+        ending = create_ending(started) if started else None
         match item["type"]:
             case "reasoning":
                 summary = [part["text"] for part in item.get("summary", [])]

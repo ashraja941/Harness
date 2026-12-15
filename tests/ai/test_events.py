@@ -14,6 +14,7 @@ from harness.ai.events import (
     ToolCallWritingFinished,
     ToolCallWritingStarted,
     Usage,
+    create_ending,
 )
 from harness.ai.messages import AssistantMessage, TextBlock, ToolCallBlock
 
@@ -54,3 +55,11 @@ def test_events_survive_json_round_trip() -> None:
     restored = adapter.validate_json(adapter.dump_json(events))
 
     assert restored == events
+
+
+def test_each_block_is_closed_by_its_own_ending() -> None:
+    assert create_ending(ReasoningStarted()) == ReasoningFinished()
+    assert create_ending(TextStarted()) == TextFinished()
+    assert create_ending(
+        ToolCallWritingStarted(id="call_1", name="read")
+    ) == ToolCallWritingFinished(id="call_1")

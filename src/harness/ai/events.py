@@ -143,6 +143,25 @@ class ResponseFailed(DataModel):
 # because isinstance() does not accept names made with `type X = ...`.
 ResponseOutcome = ResponseFinished | ResponseFailed
 
+# The events that open a block of the response, and the events that close one.
+BlockStarted = ReasoningStarted | TextStarted | ToolCallWritingStarted
+BlockFinished = ReasoningFinished | TextFinished | ToolCallWritingFinished
+
+
+def create_ending(started: BlockStarted) -> BlockFinished:
+    """The event that closes the block `started` opened.
+
+    This is the only place that pairs them, so code that has to close blocks after a
+    failure cannot get a pair wrong.
+    """
+    match started:
+        case ReasoningStarted():
+            return ReasoningFinished()
+        case TextStarted():
+            return TextFinished()
+        case ToolCallWritingStarted():
+            return ToolCallWritingFinished(id=started.id)
+
 
 type ProviderEvent = Annotated[
     ReasoningStarted

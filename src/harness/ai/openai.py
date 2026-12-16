@@ -85,12 +85,12 @@ class OpenAIProvider:
                 details = _read_details(response.headers)
                 if response.status_code != 200:
                     await response.aread()
-                    yield _failure_from_status(response).model_copy(update=details)
+                    yield self._complete(_failure_from_status(response), details)
                     return
                 async for data in _read_server_sent_events(response):
                     for event in reader.read(data):
                         if isinstance(event, ResponseOutcome):
-                            event = event.model_copy(update=details)
+                            event = self._complete(event, details)
                         yield event
                     if reader.finished:
                         return
@@ -106,7 +106,20 @@ class OpenAIProvider:
 
         for event in reader.close_open_blocks():
             yield event
-        yield failure.model_copy(update=details)
+        yield self._complete(failure, details)
+
+    def _complete(
+        self, outcome: ResponseOutcome, details: dict[str, Any]
+    ) -> ResponseOutcome:
+        """Add what OpenAI said about the request, and hide the key in any error.
+
+        Error text comes from OpenAI and from httpx, so we cannot know what is in it.
+        It goes on to the screen and into traces, so the key must be taken out here.
+        """
+        update = dict(details)
+        if isinstance(outcome, ResponseFailed) and self._api_key:
+            update["error"] = outcome.error.replace(self._api_key, "[API key]")
+        return outcome.model_copy(update=update)
 
 
 # 1. Our request -> OpenAI's JSON

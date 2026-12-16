@@ -89,10 +89,26 @@ RunStarted
 │  │  ├─ ToolCallWritingStarted      call_1, read
 │  │  │  ├─ ToolCallWritingDelta     {"path": "READ
 │  │  ├─ ToolCallWritingFinished     call_1
-│  ├─ RequestFinished                error="Connection lost"
+│  ├─ RequestFinished                error: network, "Connection lost"
 ├─ TurnFinished                      number=1
-RunFinished                          reason=failed, turns=1, error="Connection lost"
+RunFinished                          reason=failed, turns=1, the same error
 ```
+
+## Errors
+
+A failure is never only a string. `ResponseFailed`, `RequestFinished` and `RunFinished`
+carry an `ErrorInfo` (in `src/harness/ai/errors.py`):
+
+| Field | Means |
+|---|---|
+| `kind` | What sort of problem: `auth`, `no_credit`, `rate_limit`, `overloaded`, `network`, `bad_request`, `too_long`, `refused`, `broken_stream` or `unknown` |
+| `message` | What happened, in the words of whoever reported it, never with the API key |
+| `retryable` | Whether sending the same request again could work |
+| `retry_after_seconds` | How long the provider asked us to wait, if it said |
+
+Only the adapter turns a provider's errors into these, so a frontend, including one with
+no screen, can explain or act on any failure without knowing the provider. Each kind
+also has a `hint`, saying what a person could do about it.
 
 ## Rules
 

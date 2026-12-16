@@ -2,7 +2,9 @@ import json
 from typing import Any
 
 import httpx
+import pytest
 
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import (
     ProviderEvent,
     ReasoningDelta,
@@ -332,7 +334,13 @@ async def test_a_failure_inside_the_stream() -> None:
 
     events = await collect(create_provider(streaming(body)))
 
-    assert events == [ResponseFailed(error="OpenAI: Something broke.", retryable=True)]
+    assert events == [
+        ResponseFailed(
+            error=ErrorInfo(
+                kind="overloaded", message="OpenAI: Something broke.", retryable=True
+            )
+        )
+    ]
 
 
 async def test_a_stream_that_stops_early_finishes_what_it_started() -> None:
@@ -347,7 +355,8 @@ async def test_a_stream_that_stops_early_finishes_what_it_started() -> None:
 
     assert events[:2] == [ReasoningStarted(), ReasoningFinished()]
     assert isinstance(events[2], ResponseFailed)
-    assert events[2].retryable
+    assert events[2].error.kind == "broken_stream"
+    assert events[2].error.retryable
 
 
 async def test_arguments_that_are_not_json_fail_the_response() -> None:
@@ -367,7 +376,7 @@ async def test_arguments_that_are_not_json_fail_the_response() -> None:
     [event] = await collect(create_provider(streaming(body)))
 
     assert isinstance(event, ResponseFailed)
-    assert "not a JSON object" in event.error
+    assert "not a JSON object" in event.error.message
 
 
 # Errors before the stream starts
@@ -378,30 +387,39 @@ def error_reply(status: int, code: str, message: str) -> Any:
     return lambda request: httpx.Response(status, json=body)
 
 
-async def test_a_bad_api_key_is_not_retryable() -> None:
+async def test_a_bad_api_key() -> None:
     provider = create_provider(error_reply(401, "invalid_api_key", "Bad key."))
 
     assert await collect(provider) == [
-        ResponseFailed(error="OpenAI answered 401: Bad key.", retryable=False)
+        ResponseFailed(
+            error=ErrorInfo(
+                kind="auth", message="OpenAI answered 401: Bad key.", retryable=False
+            )
+        )
     ]
 
 
-async def test_a_rate_limit_is_retryable() -> None:
-    provider = create_provider(error_reply(429, "rate_limit_exceeded", "Slow down."))
+@pytest.mark.parametrize(
+    ("status", "code", "kind", "retryable"),
+    [
+        (403, "unsupported_country", "auth", False),
+        (429, "rate_limit_exceeded", "rate_limit", True),
+        (429, "insufficient_quota", "no_credit", False),
+        (400, "invalid_request_error", "bad_request", False),
+        (500, "server_error", "overloaded", True),
+        (503, "server_is_overloaded", "overloaded", True),
+        (404, "model_not_found", "unknown", False),
+    ],
+)
+async def test_each_error_reply_gets_a_kind(
+    status: int, code: str, kind: str, retryable: bool
+) -> None:
+    provider = create_provider(error_reply(status, code, "Something."))
 
     [event] = await collect(provider)
 
     assert isinstance(event, ResponseFailed)
-    assert event.retryable
-
-
-async def test_no_credit_left_is_not_retryable() -> None:
-    provider = create_provider(error_reply(429, "insufficient_quota", "No credit."))
-
-    [event] = await collect(provider)
-
-    assert isinstance(event, ResponseFailed)
-    assert not event.retryable
+    assert (event.error.kind, event.error.retryable) == (kind, retryable)
 
 
 async def test_a_lost_connection_is_retryable() -> None:
@@ -411,8 +429,9 @@ async def test_a_lost_connection_is_retryable() -> None:
     [event] = await collect(create_provider(refuse))
 
     assert isinstance(event, ResponseFailed)
-    assert event.retryable
-    assert "ConnectError" in event.error
+    assert event.error.kind == "network"
+    assert event.error.retryable
+    assert "ConnectError" in event.error.message
 
 
 # Request id and processing time

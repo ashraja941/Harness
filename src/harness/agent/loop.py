@@ -20,6 +20,7 @@ from harness.agent.events import (
     TurnStarted,
 )
 from harness.agent.tools import Tool, ToolError
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import (
     BlockFinished,
     BlockStarted,
@@ -200,12 +201,19 @@ async def _stream_safely(
     except Exception as error:
         logger.exception("The provider crashed")
         response = ResponseFailed(
-            error=f"The provider crashed. {type(error).__name__}: {error}",
-            retryable=False,
+            error=ErrorInfo(
+                kind="unknown",
+                message=f"The provider crashed. {type(error).__name__}: {error}",
+                retryable=False,
+            )
         )
 
     for ending in reversed(unsent_endings):
         yield ending
     yield response or ResponseFailed(
-        error="The provider stopped without finishing its response.", retryable=True
+        error=ErrorInfo(
+            kind="broken_stream",
+            message="The provider stopped without finishing its response.",
+            retryable=True,
+        )
     )

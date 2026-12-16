@@ -4,6 +4,7 @@ from pydantic import JsonValue
 from harness.agent.agent import Agent
 from harness.agent.events import MessageAdded, RunFinished, RunStarted
 from harness.agent.tools import Tool
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import ResponseFailed
 from harness.ai.fake import FakeProvider
 from harness.ai.messages import (
@@ -101,7 +102,9 @@ async def test_only_one_run_at_a_time() -> None:
 
 
 async def test_can_run_again_after_a_failure() -> None:
-    failure = ResponseFailed(error="Connection lost", retryable=True)
+    failure = ResponseFailed(
+        error=ErrorInfo(kind="network", message="Connection lost", retryable=True)
+    )
     agent = create_agent(FakeProvider([failure, answer("Back.")]))
 
     await finish(agent, "first")

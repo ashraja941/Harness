@@ -18,6 +18,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from harness.ai.base import DataModel
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import (
     ReasoningDelta,
     ReasoningFinished,
@@ -47,7 +48,7 @@ class RunFinished(DataModel):
     """Why it stopped. Only `done` means the model gave a final answer."""
     turns: int
     """How many turns were started."""
-    error: str | None = None
+    error: ErrorInfo | None = None
     """What went wrong, when the reason is `failed`."""
 
 
@@ -78,7 +79,7 @@ class RequestFinished(DataModel):
     type: Literal["request_finished"] = "request_finished"
     usage: Usage | None = None
     """Tokens used, if the provider reported them."""
-    error: str | None = None
+    error: ErrorInfo | None = None
     """What went wrong, or None if the response arrived."""
     request_id: str | None = None
     """The provider's id for this request, if it sent one."""

@@ -82,13 +82,18 @@ repo using `read`.
    3. `--trace`, writing on failure, and `traces/` in `.gitignore`.
    4. A test that a whole traced conversation never contains the key.
    5. A real run, read together line by line.
-7. **Retries.** Try again after temporary failures, such as rate limits and server
-   errors, with a short wait that grows each time. Never retry a bad key or a bad
-   request.
-8. **Clear errors.** Turn OpenAI's error replies into messages a person can act on.
+7. **Errors, retries and settings.** Every failure is data, so any frontend, headless
+   included, can show it or act on it. In this order:
+   1. `ErrorInfo`: a kind, such as `auth` or `rate_limit`, a message, whether trying
+      again could help, and how long to wait. It replaces the error strings in events.
+   2. The OpenAI adapter maps its status codes, error codes and `retry-after` to it.
+   3. A `Settings` model with every setting, its default, limits and description.
+   4. Loading `~/.harness/settings.json`, with clear errors for bad values.
+   5. Retries in the loop, with a `RetryWaiting` event, using the settings.
+   6. Exit codes by kind of error.
+   7. With milestone 3: a settings page that edits and saves the same file.
 
-**Status:** steps 1 to 5 are written and tested with recorded-style streams. They
-still need a first run against the real API.
+**Status:** steps 1 to 6 work against the real API. Step 7 is next.
 
 **Decided:**
 
@@ -98,8 +103,13 @@ still need a first run against the real API.
 - Settings are flags, plus `OPENAI_API_KEY` from the environment or a `.env` file in
   the current folder. The shell wins over the file.
 - The fake provider stays, for tests and `--demo`.
-
-**Still to decide:** How many retries, and how long do we wait?
+- The adapter advises: it says what kind of error it was, whether retrying could help,
+  and how long the provider asked us to wait. The loop decides, retries and reports
+  each attempt, so the trace shows every one.
+- 2 retries by default. Waits grow, and the provider's `retry-after` wins.
+- No retry once anything has been streamed. The run fails and the user decides.
+- Settings are JSON in `~/.harness/`, later also per project. The API key never goes
+  there.
 
 **Done when:** it answers a question about this repo using `read`, and we can open the
 trace and explain every part of it.

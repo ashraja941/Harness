@@ -6,6 +6,7 @@ import pytest
 
 import harness.cli
 from harness.agent.events import AgentEvent, RunStarted
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import ResponseFailed
 from harness.ai.fake import FakeProvider
 from harness.cli import _load_env_file, main
@@ -99,7 +100,9 @@ def test_a_failed_run_saves_a_trace_by_itself(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    failure = ResponseFailed(error="Connection lost", retryable=True)
+    failure = ResponseFailed(
+        error=ErrorInfo(kind="network", message="Connection lost", retryable=True)
+    )
     monkeypatch.setattr(
         harness.cli, "create_demo_provider", lambda: FakeProvider([failure])
     )

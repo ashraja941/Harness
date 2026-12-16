@@ -27,6 +27,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from harness.ai.base import DataModel
+from harness.ai.errors import ErrorInfo
 from harness.ai.messages import AssistantMessage
 
 
@@ -140,9 +141,7 @@ class ResponseFailed(DataModel):
     """The request failed, possibly after some text had already arrived."""
 
     type: Literal["response_failed"] = "response_failed"
-    error: str
-    retryable: bool
-    """True for temporary problems such as rate limits, False for a bad API key."""
+    error: ErrorInfo
     request_id: str | None = None
     """The provider's id for this request, which its support asks for. None if it did
     not send one, for example when the connection failed."""

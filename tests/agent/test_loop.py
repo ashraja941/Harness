@@ -13,6 +13,7 @@ from harness.agent.events import (
 )
 from harness.agent.loop import run_loop
 from harness.agent.tools import Tool, ToolError
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import (
     ProviderEvent,
     ResponseFailed,
@@ -48,6 +49,8 @@ def call(name: str = "read", id: str = "call_1") -> ToolCallBlock:
 
 
 ANSWER = reply(TextBlock(text="It describes Harness."))
+BAD_KEY = ErrorInfo(kind="auth", message="Bad key", retryable=False)
+LOST = ErrorInfo(kind="network", message="Connection lost", retryable=True)
 
 
 async def read(arguments: dict[str, JsonValue]) -> str:
@@ -192,13 +195,13 @@ async def test_request_details_are_passed_on() -> None:
     response = ResponseFinished(
         message=ANSWER, stop_reason="done", request_id="req_1", processing_seconds=0.5
     )
-    failure = ResponseFailed(error="Bad key", retryable=False, request_id="req_2")
+    failure = ResponseFailed(error=BAD_KEY, request_id="req_2")
 
     finished = await run(FakeProvider([response]))
     failed = await run(FakeProvider([failure]))
 
     assert RequestFinished(request_id="req_1", processing_seconds=0.5) in finished
-    assert RequestFinished(error="Bad key", request_id="req_2") in failed
+    assert RequestFinished(error=BAD_KEY, request_id="req_2") in failed
 
 
 @pytest.mark.parametrize(
@@ -238,11 +241,11 @@ async def test_tool_crash_details_are_logged(
 
 
 async def test_failed_request_stops_the_run() -> None:
-    events = await run(FakeProvider([ResponseFailed(error="Bad key", retryable=False)]))
+    events = await run(FakeProvider([ResponseFailed(error=BAD_KEY)]))
 
     assert added(events) == [PROMPT]
-    assert RequestFinished(error="Bad key") in events
-    assert events[-1] == RunFinished(reason="failed", turns=1, error="Bad key")
+    assert RequestFinished(error=BAD_KEY) in events
+    assert events[-1] == RunFinished(reason="failed", turns=1, error=BAD_KEY)
 
 
 class BrokenProvider:
@@ -264,13 +267,27 @@ class BrokenProvider:
 @pytest.mark.parametrize(
     ("ending", "error"),
     [
-        (ValueError("bad data"), "The provider crashed. ValueError: bad data"),
-        (None, "The provider stopped without finishing its response."),
-        (ResponseFailed(error="Connection lost", retryable=True), "Connection lost"),
+        (
+            ValueError("bad data"),
+            ErrorInfo(
+                kind="unknown",
+                message="The provider crashed. ValueError: bad data",
+                retryable=False,
+            ),
+        ),
+        (
+            None,
+            ErrorInfo(
+                kind="broken_stream",
+                message="The provider stopped without finishing its response.",
+                retryable=True,
+            ),
+        ),
+        (ResponseFailed(error=LOST), LOST),
     ],
 )
 async def test_broken_provider_still_leaves_everything_closed(
-    ending: Exception | ResponseFailed | None, error: str
+    ending: Exception | ResponseFailed | None, error: ErrorInfo
 ) -> None:
     events = await run(BrokenProvider(ending))
 

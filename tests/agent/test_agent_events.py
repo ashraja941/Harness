@@ -14,6 +14,7 @@ from harness.agent.events import (
     TurnFinished,
     TurnStarted,
 )
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import (
     ProviderEvent,
     ReasoningDelta,
@@ -61,7 +62,11 @@ def test_events_survive_json_round_trip() -> None:
         ToolFinished(result=result),
         MessageAdded(message=result),
         TurnFinished(number=1),
-        RunFinished(reason="failed", turns=1, error="Lost connection"),
+        RunFinished(
+            reason="failed",
+            turns=1,
+            error=ErrorInfo(kind="network", message="Lost connection", retryable=True),
+        ),
     ]
 
     restored = adapter.validate_json(adapter.dump_json(events))

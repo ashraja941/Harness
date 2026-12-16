@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 from pydantic import JsonValue
 
+from harness.ai.errors import ErrorInfo, ErrorKind
 from harness.ai.events import (
     BlockStarted,
     ProviderEvent,
@@ -94,13 +95,15 @@ class OpenAIProvider:
                         yield event
                     if reader.finished:
                         return
-            failure = ResponseFailed(
-                error="OpenAI stopped sending before the response was complete.",
+            failure = _failure(
+                "broken_stream",
+                "OpenAI stopped sending before the response was complete.",
                 retryable=True,
             )
         except httpx.TransportError as error:
-            failure = ResponseFailed(
-                error=f"Could not talk to OpenAI. {type(error).__name__}: {error}",
+            failure = _failure(
+                "network",
+                f"Could not talk to OpenAI. {type(error).__name__}: {error}",
                 retryable=True,
             )
 
@@ -118,7 +121,8 @@ class OpenAIProvider:
         """
         update = dict(details)
         if isinstance(outcome, ResponseFailed) and self._api_key:
-            update["error"] = outcome.error.replace(self._api_key, "[API key]")
+            message = outcome.error.message.replace(self._api_key, "[API key]")
+            update["error"] = outcome.error.model_copy(update={"message": message})
         return outcome.model_copy(update=update)
 
 
@@ -239,9 +243,9 @@ class StreamReader:
                 return self._finish_response(data["response"])
             case "response.failed":
                 error = data["response"].get("error") or {}
-                return self._fail(error.get("message", "unknown error"), error)
+                return self._fail(_failure_from_stream(error))
             case "error":
-                return self._fail(data.get("message", "unknown error"), data)
+                return self._fail(_failure_from_stream(data))
             case _:
                 return []
 
@@ -302,8 +306,12 @@ class StreamReader:
                     # The loop could not run this call, so the response is no use.
                     events = [ending] if ending else []
                     return events + self._fail(
-                        f"The {item['name']} call's arguments are not a JSON object.",
-                        {"code": "server_error"},
+                        _failure(
+                            "unknown",
+                            f"OpenAI: the {item['name']} call's arguments are not "
+                            "a JSON object.",
+                            retryable=True,
+                        )
                     )
                 self._blocks.append(
                     ToolCallBlock(
@@ -323,8 +331,9 @@ class StreamReader:
             reason = (response.get("incomplete_details") or {}).get("reason")
             if reason != "max_output_tokens":
                 return events + [
-                    ResponseFailed(
-                        error=f"OpenAI stopped the response early: {reason}.",
+                    _failure(
+                        "refused",
+                        f"OpenAI stopped the response early: {reason}.",
                         retryable=False,
                     )
                 ]
@@ -340,13 +349,9 @@ class StreamReader:
             )
         ]
 
-    def _fail(self, error: str, details: dict[str, Any]) -> list[ProviderEvent]:
+    def _fail(self, failure: ResponseFailed) -> list[ProviderEvent]:
         self.finished = True
-        return self.close_open_blocks() + [
-            ResponseFailed(
-                error=f"OpenAI: {error}", retryable=_is_retryable(details.get("code"))
-            )
-        ]
+        return self.close_open_blocks() + [failure]
 
 
 def _read_usage(usage: dict[str, Any] | None) -> Usage | None:
@@ -400,15 +405,36 @@ def _failure_from_status(response: httpx.Response) -> ResponseFailed:
     message = error.get("message") or response.text or "no details"
     code = error.get("code")
 
-    # 429 also means "no credit left", which waiting will not fix.
-    retryable = response.status_code in (408, 409, 429) or response.status_code >= 500
-    if code == "insufficient_quota":
-        retryable = False
+    status = response.status_code
+    kind: ErrorKind
+    if status in (401, 403):
+        kind, retryable = "auth", False
+    elif status == 429 and code == "insufficient_quota":
+        # Also 429, but waiting will not bring the credit back.
+        kind, retryable = "no_credit", False
+    elif status == 429:
+        kind, retryable = "rate_limit", True
+    elif status in (408, 409) or status >= 500:
+        kind, retryable = "overloaded", True
+    elif status == 400:
+        kind, retryable = "bad_request", False
+    else:
+        kind, retryable = "unknown", False
+    return _failure(kind, f"OpenAI answered {status}: {message}", retryable=retryable)
+
+
+def _failure_from_stream(error: dict[str, Any]) -> ResponseFailed:
+    """Explain an error that OpenAI sent inside the stream."""
+    message = f"OpenAI: {error.get('message', 'unknown error')}"
+    code = error.get("code")
+    if code == "rate_limit_exceeded":
+        return _failure("rate_limit", message, retryable=True)
+    if code in ("server_error", "server_is_overloaded"):
+        return _failure("overloaded", message, retryable=True)
+    return _failure("unknown", message, retryable=False)
+
+
+def _failure(kind: ErrorKind, message: str, *, retryable: bool) -> ResponseFailed:
     return ResponseFailed(
-        error=f"OpenAI answered {response.status_code}: {message}", retryable=retryable
+        error=ErrorInfo(kind=kind, message=message, retryable=retryable)
     )
-
-
-def _is_retryable(code: object) -> bool:
-    """Whether an error code from inside a stream is a temporary problem."""
-    return code in ("server_error", "rate_limit_exceeded", "server_is_overloaded")

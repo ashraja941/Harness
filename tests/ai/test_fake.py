@@ -1,5 +1,6 @@
 import pytest
 
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import (
     ProviderEvent,
     ReasoningDelta,
@@ -88,7 +89,9 @@ async def test_hidden_reasoning_starts_and_finishes_without_pieces() -> None:
 
 
 async def test_records_requests_and_replays_failures() -> None:
-    failure = ResponseFailed(error="Rate limited", retryable=True)
+    failure = ResponseFailed(
+        error=ErrorInfo(kind="rate_limit", message="Slow down", retryable=True)
+    )
     provider = FakeProvider([failure])
 
     assert await collect(provider) == [failure]

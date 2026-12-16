@@ -14,6 +14,7 @@ from harness.agent.events import (
     TurnFinished,
     TurnStarted,
 )
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import TextDelta, TextFinished, TextStarted, Usage
 from harness.ai.messages import (
     AssistantMessage,
@@ -95,7 +96,11 @@ async def test_long_or_strange_text_stays_on_one_safe_line(
 async def test_reports_a_run_that_did_not_finish(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    failed = RunFinished(reason="failed", turns=2, error="Lost connection")
+    error = ErrorInfo(kind="network", message="Lost connection", retryable=True)
+    failed = RunFinished(reason="failed", turns=2, error=error)
 
     assert not await print_events(stream(RunStarted(), failed))
-    assert "failed, 2 turns: Lost connection" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "failed, 2 turns: Lost connection" in out
+    # Below the events, the error in full, with what to do about it.
+    assert out.endswith(f"\nError (network): Lost connection\n{error.hint}\n")

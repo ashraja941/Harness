@@ -1,5 +1,6 @@
 from pydantic import TypeAdapter
 
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import (
     ProviderEvent,
     ReasoningDelta,
@@ -49,7 +50,9 @@ def test_events_survive_json_round_trip() -> None:
                 output_tokens=15,
             ),
         ),
-        ResponseFailed(error="Rate limited", retryable=True),
+        ResponseFailed(
+            error=ErrorInfo(kind="rate_limit", message="Slow down", retryable=True)
+        ),
     ]
 
     restored = adapter.validate_json(adapter.dump_json(events))

@@ -13,6 +13,7 @@ from harness.agent.events import (
     TurnFinished,
     TurnStarted,
 )
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import (
     ReasoningDelta,
     TextDelta,
@@ -49,7 +50,15 @@ async def print_events(events: AsyncIterable[AgentEvent]) -> bool:
 
         if isinstance(event, RunFinished):
             succeeded = event.reason == "done"
+            if event.error:
+                _print_error(event.error)
     return succeeded
+
+
+def _print_error(error: ErrorInfo) -> None:
+    """Explain a failure in full, below the event lines, which are cut short."""
+    print(f"\nError ({error.kind}): {error.message}")
+    print(error.hint)
 
 
 def _describe(event: AgentEvent) -> str:
@@ -66,8 +75,8 @@ def _describe(event: AgentEvent) -> str:
             return event.name
         case ToolCallWritingDelta():
             return event.json_fragment
-        case RequestFinished(error=str(error)):
-            return f"error: {error}"
+        case RequestFinished(error=ErrorInfo() as error):
+            return f"error: {error.message}"
         case RequestFinished(usage=usage) if usage is not None:
             return f"{usage.input_tokens} tokens in, {usage.output_tokens} out"
         case ToolStarted():
@@ -76,8 +85,8 @@ def _describe(event: AgentEvent) -> str:
             return _describe_result(event.result)
         case RunFinished():
             turns = "1 turn" if event.turns == 1 else f"{event.turns} turns"
-            error = f": {event.error}" if event.error else ""
-            return f"{event.reason}, {turns}{error}"
+            problem = f": {event.error.message}" if event.error else ""
+            return f"{event.reason}, {turns}{problem}"
         case _:
             return ""
 

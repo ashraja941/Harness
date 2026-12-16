@@ -3,6 +3,7 @@ from pathlib import Path
 
 from harness.agent.agent import Agent
 from harness.agent.events import AgentEvent, RunFinished, RunStarted
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import ResponseFailed
 from harness.ai.fake import FakeProvider
 from harness.ai.messages import AssistantMessage, TextBlock
@@ -54,7 +55,9 @@ async def test_a_failed_run_is_noticed() -> None:
     ok = TraceRecorder()
     await consume(ok.watch(create_agent(HELLO).run("hello")))
     broken = TraceRecorder()
-    failure = ResponseFailed(error="Connection lost", retryable=True)
+    failure = ResponseFailed(
+        error=ErrorInfo(kind="network", message="Connection lost", retryable=True)
+    )
     await consume(broken.watch(create_agent(failure).run("hello")))
 
     assert not ok.failed

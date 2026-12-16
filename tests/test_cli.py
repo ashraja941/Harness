@@ -1,9 +1,15 @@
 import os
+from collections.abc import AsyncIterable
 from pathlib import Path
 
 import pytest
 
+import harness.cli
+from harness.agent.events import AgentEvent, RunStarted
+from harness.ai.events import ResponseFailed
+from harness.ai.fake import FakeProvider
 from harness.cli import _load_env_file, main
+from harness.frontends.trace import TraceRecord
 
 
 def test_demo_shows_a_complete_run(
@@ -53,3 +59,72 @@ def test_env_file_sets_missing_variables_only(
 
     assert os.environ["HARNESS_A"] == "from shell"
     assert os.environ["HARNESS_B"] == "quoted"
+
+
+def saved_traces(folder: Path) -> list[list[TraceRecord]]:
+    return [
+        [
+            TraceRecord.model_validate_json(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+        ]
+        for path in sorted((folder / "traces").glob("*.jsonl"))
+    ]
+
+
+def test_trace_saves_every_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["--demo", "--trace"]) == 0
+
+    [records] = saved_traces(tmp_path)
+    *event_lines, last_line = capsys.readouterr().out.splitlines()
+    # One record for each printed event, and then where the trace went.
+    assert len(records) == len(event_lines)
+    assert last_line.startswith("Trace saved to")
+
+
+def test_no_trace_without_asking_when_all_is_well(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["--demo"]) == 0
+
+    assert not (tmp_path / "traces").exists()
+
+
+def test_a_failed_run_saves_a_trace_by_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    failure = ResponseFailed(error="Connection lost", retryable=True)
+    monkeypatch.setattr(
+        harness.cli, "create_demo_provider", lambda: FakeProvider([failure])
+    )
+
+    assert main(["--demo"]) == 1
+
+    [records] = saved_traces(tmp_path)
+    assert records[-1].event.type == "run_finished"
+    assert "Trace saved to" in capsys.readouterr().out
+
+
+def test_a_crash_saves_a_trace_by_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def crashing_frontend(events: AsyncIterable[AgentEvent]) -> bool:
+        async for _ in events:
+            raise RuntimeError("frontend bug")
+        return True
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(harness.cli, "print_events", crashing_frontend)
+
+    with pytest.raises(RuntimeError, match="frontend bug"):
+        main(["--demo"])
+
+    # The frontend crashed on the first event, so that is all the trace has.
+    [records] = saved_traces(tmp_path)
+    assert [record.event for record in records] == [RunStarted()]

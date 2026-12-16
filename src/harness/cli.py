@@ -6,6 +6,7 @@ import io
 import os
 import sys
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 
 from harness.agent.agent import Agent
@@ -13,6 +14,7 @@ from harness.ai.openai import OpenAIProvider
 from harness.coding.read import create_read_tool
 from harness.demo import PROMPT, create_demo_provider
 from harness.frontends.print_events import print_events
+from harness.frontends.trace import TraceRecorder
 
 SYSTEM = "You are a coding agent."
 DEFAULT_MODEL = "gpt-6-luna"
@@ -38,11 +40,22 @@ def main(arguments: Sequence[str] | None = None) -> int:
         choices=["low", "medium", "high"],
         help="how hard the model thinks (default: the model's own default)",
     )
+    parser.add_argument(
+        "--trace",
+        action="store_true",
+        help="save every event to traces/ (always done when a run fails)",
+    )
     options = parser.parse_args(arguments)
     folder = Path.cwd()
 
     if options.demo:
-        return 0 if asyncio.run(_run_demo(folder)) else 1
+        agent = Agent(
+            provider=create_demo_provider(),
+            model="scripted",
+            system=SYSTEM,
+            tools=[create_read_tool(folder)],
+        )
+        return _run(agent, PROMPT, folder, trace=options.trace)
     if options.prompt is None:
         parser.print_help()
         return 0
@@ -59,17 +72,26 @@ def main(arguments: Sequence[str] | None = None) -> int:
         tools=[create_read_tool(folder)],
         effort=options.effort,
     )
-    return 0 if asyncio.run(print_events(agent.run(options.prompt))) else 1
+    return _run(agent, options.prompt, folder, trace=options.trace)
 
 
-async def _run_demo(folder: Path) -> bool:
-    agent = Agent(
-        provider=create_demo_provider(),
-        model="scripted",
-        system=SYSTEM,
-        tools=[create_read_tool(folder)],
-    )
-    return await print_events(agent.run(PROMPT))
+def _run(agent: Agent, prompt: str, folder: Path, *, trace: bool) -> int:
+    """Run one prompt, printing its events, and save a trace if one is needed.
+
+    A trace is saved when asked for, when a run failed, or when our own code crashed,
+    because those are the times one is needed to find out what happened.
+    """
+    recorder = TraceRecorder()
+    crashed = True
+    try:
+        succeeded = asyncio.run(print_events(recorder.watch(agent.run(prompt))))
+        crashed = False
+    finally:
+        if trace or crashed or recorder.failed:
+            path = folder / "traces" / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.jsonl"
+            recorder.write(path)
+            print(f"Trace saved to {path}")
+    return 0 if succeeded else 1
 
 
 def _load_env_file(path: Path) -> None:

@@ -81,6 +81,9 @@ pdm.lock
 Pipfile.lock
 __pypackages__/
 
+# Traces hold the contents of files the model read
+traces/
+
 # Local environment variables
 *.env
 .env.*

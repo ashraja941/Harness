@@ -382,9 +382,20 @@ async def test_arguments_that_are_not_json_fail_the_response() -> None:
 # Errors before the stream starts
 
 
-def error_reply(status: int, code: str, message: str) -> Any:
+def error_reply(
+    status: int, code: str, message: str, headers: dict[str, str] | None = None
+) -> Any:
     body = {"error": {"code": code, "message": message}}
-    return lambda request: httpx.Response(status, json=body)
+    return lambda request: httpx.Response(status, json=body, headers=headers)
+
+
+async def collect_error(
+    status: int, code: str = "", headers: dict[str, str] | None = None
+) -> ErrorInfo:
+    provider = create_provider(error_reply(status, code, "Something.", headers))
+    [event] = await collect(provider)
+    assert isinstance(event, ResponseFailed)
+    return event.error
 
 
 async def test_a_bad_api_key() -> None:
@@ -406,6 +417,7 @@ async def test_a_bad_api_key() -> None:
         (429, "rate_limit_exceeded", "rate_limit", True),
         (429, "insufficient_quota", "no_credit", False),
         (400, "invalid_request_error", "bad_request", False),
+        (400, "context_length_exceeded", "too_long", False),
         (500, "server_error", "overloaded", True),
         (503, "server_is_overloaded", "overloaded", True),
         (404, "model_not_found", "unknown", False),
@@ -414,12 +426,66 @@ async def test_a_bad_api_key() -> None:
 async def test_each_error_reply_gets_a_kind(
     status: int, code: str, kind: str, retryable: bool
 ) -> None:
-    provider = create_provider(error_reply(status, code, "Something."))
+    error = await collect_error(status, code)
 
-    [event] = await collect(provider)
+    assert (error.kind, error.retryable) == (kind, retryable)
 
-    assert isinstance(event, ResponseFailed)
-    assert (event.error.kind, event.error.retryable) == (kind, retryable)
+
+@pytest.mark.parametrize(
+    ("should_retry", "status", "retryable"),
+    [("false", 500, False), ("true", 400, True), ("maybe", 500, True)],
+)
+async def test_openai_can_say_whether_to_retry(
+    should_retry: str, status: int, retryable: bool
+) -> None:
+    error = await collect_error(status, headers={"x-should-retry": should_retry})
+
+    assert error.retryable == retryable
+
+
+@pytest.mark.parametrize(
+    ("headers", "seconds"),
+    [
+        ({"retry-after-ms": "1500"}, 1.5),
+        ({"retry-after": "3"}, 3.0),
+        ({"retry-after-ms": "1500", "retry-after": "3"}, 1.5),
+        ({"retry-after": "Wed, 01 Jan 2020 00:00:00 GMT"}, 0.0),
+        ({"retry-after": "soon"}, None),
+        ({}, None),
+    ],
+)
+async def test_how_long_openai_asked_us_to_wait(
+    headers: dict[str, str], seconds: float | None
+) -> None:
+    error = await collect_error(429, "rate_limit_exceeded", headers)
+
+    assert error.retry_after_seconds == seconds
+
+
+@pytest.mark.parametrize(
+    ("event", "kind"),
+    [
+        (
+            {
+                "type": "response.failed",
+                "response": {"error": {"code": "context_length_exceeded"}},
+            },
+            "too_long",
+        ),
+        (
+            {"type": "error", "code": "rate_limit_exceeded", "message": "Slow"},
+            "rate_limit",
+        ),
+        ({"type": "error", "code": "something_new", "message": "?"}, "unknown"),
+    ],
+)
+async def test_errors_inside_the_stream_get_the_same_kinds(
+    event: dict[str, Any], kind: str
+) -> None:
+    [failure] = await collect(create_provider(streaming(sse(event))))
+
+    assert isinstance(failure, ResponseFailed)
+    assert failure.error.kind == kind
 
 
 async def test_a_lost_connection_is_retryable() -> None:

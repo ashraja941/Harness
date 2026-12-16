@@ -9,8 +9,10 @@ This is the only file that knows OpenAI's format. It does three things:
 Notes on prompt order and caching are in docs/context-notes.md.
 """
 
+import email.utils
 import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -395,6 +397,35 @@ def _read_details(headers: httpx.Headers) -> dict[str, Any]:
 
 # Errors
 
+# OpenAI's error codes we know, and what they mean. The code is checked first, because
+# it is more exact than the status: a 429 can be a rate limit or an empty account.
+_KINDS_BY_CODE: dict[str, tuple[ErrorKind, bool]] = {
+    "invalid_api_key": ("auth", False),
+    "insufficient_quota": ("no_credit", False),
+    "rate_limit_exceeded": ("rate_limit", True),
+    "server_error": ("overloaded", True),
+    "server_is_overloaded": ("overloaded", True),
+    "context_length_exceeded": ("too_long", False),
+}
+
+
+def _classify(status: int | None, code: object) -> tuple[ErrorKind, bool]:
+    """The kind of an error, and whether trying again could help.
+
+    `status` is None for an error sent inside a stream, which only has a code.
+    """
+    if isinstance(code, str) and code in _KINDS_BY_CODE:
+        return _KINDS_BY_CODE[code]
+    if status in (401, 403):
+        return "auth", False
+    if status == 429:
+        return "rate_limit", True
+    if status is not None and (status in (408, 409) or status >= 500):
+        return "overloaded", True
+    if status == 400:
+        return "bad_request", False
+    return "unknown", False
+
 
 def _failure_from_status(response: httpx.Response) -> ResponseFailed:
     """Explain a reply that was an error instead of a stream."""
@@ -403,35 +434,51 @@ def _failure_from_status(response: httpx.Response) -> ResponseFailed:
     except ValueError:
         error = {}
     message = error.get("message") or response.text or "no details"
-    code = error.get("code")
+    kind, retryable = _classify(response.status_code, error.get("code"))
 
-    status = response.status_code
-    kind: ErrorKind
-    if status in (401, 403):
-        kind, retryable = "auth", False
-    elif status == 429 and code == "insufficient_quota":
-        # Also 429, but waiting will not bring the credit back.
-        kind, retryable = "no_credit", False
-    elif status == 429:
-        kind, retryable = "rate_limit", True
-    elif status in (408, 409) or status >= 500:
-        kind, retryable = "overloaded", True
-    elif status == 400:
-        kind, retryable = "bad_request", False
-    else:
-        kind, retryable = "unknown", False
-    return _failure(kind, f"OpenAI answered {status}: {message}", retryable=retryable)
+    # OpenAI can say outright whether to retry. It knows better than our guess.
+    should_retry = response.headers.get("x-should-retry")
+    if should_retry in ("true", "false"):
+        retryable = should_retry == "true"
+
+    return ResponseFailed(
+        error=ErrorInfo(
+            kind=kind,
+            message=f"OpenAI answered {response.status_code}: {message}",
+            retryable=retryable,
+            retry_after_seconds=_read_retry_after(response.headers),
+        )
+    )
 
 
 def _failure_from_stream(error: dict[str, Any]) -> ResponseFailed:
     """Explain an error that OpenAI sent inside the stream."""
+    kind, retryable = _classify(None, error.get("code"))
     message = f"OpenAI: {error.get('message', 'unknown error')}"
-    code = error.get("code")
-    if code == "rate_limit_exceeded":
-        return _failure("rate_limit", message, retryable=True)
-    if code in ("server_error", "server_is_overloaded"):
-        return _failure("overloaded", message, retryable=True)
-    return _failure("unknown", message, retryable=False)
+    return _failure(kind, message, retryable=retryable)
+
+
+def _read_retry_after(headers: httpx.Headers) -> float | None:
+    """How long OpenAI asked us to wait, from `retry-after-ms` or `retry-after`.
+
+    `retry-after` is usually seconds, but the HTTP standard also allows a date.
+    """
+    try:
+        return float(headers["retry-after-ms"]) / 1000
+    except (KeyError, ValueError):
+        pass
+    value = headers.get("retry-after")
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        pass
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, (when - datetime.now(UTC)).total_seconds())
 
 
 def _failure(kind: ErrorKind, message: str, *, retryable: bool) -> ResponseFailed:

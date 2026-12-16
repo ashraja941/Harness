@@ -14,6 +14,9 @@ settle its open questions with the owner. Update the plan when a milestone ends.
 - Leave the change uncommitted and stop. Commit only when the owner says so.
 - The owner may edit, move or rewrite anything. Re-read files before continuing and
   build on their version.
+- Ask the owner before every run against a real model, and say what will be sent.
+  Real runs cost money and send data out. Tests, `--demo` and anything else that uses
+  the fake provider need no approval.
 - Add a dependency only in the commit that needs it.
 - Name functions that build something `create_...`, not `make_...`.
 

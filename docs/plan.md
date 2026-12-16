@@ -73,8 +73,15 @@ repo using `read`.
 
 **Then, one at a time:**
 
-6. **`--trace`.** Save every request and response to a file, without the key or auth
-   headers.
+6. **Traces.** Save the agent events of a conversation, each with its time, to one
+   JSON Lines file in `traces/`, which git ignores. Written with `--trace`, and always
+   when a run fails or crashes. Never the key or headers. In this order:
+   1. A trace recorder that watches events and writes them.
+   2. OpenAI's request id and server time on `RequestFinished`, read by the adapter
+      from those two headers only.
+   3. `--trace`, writing on failure, and `traces/` in `.gitignore`.
+   4. A test that a whole traced conversation never contains the key.
+   5. A real run, read together line by line.
 7. **Retries.** Try again after temporary failures, such as rate limits and server
    errors, with a short wait that grows each time. Never retry a bad key or a bad
    request.
@@ -176,3 +183,10 @@ that caching works.
 
 Not planned, so they should not shape the code yet: running tools in parallel, images,
 subagents, MCP, skills, a sandbox, and running the backend as a server.
+
+- **An application log.** One running log for the whole app, using Python's `logging`,
+  with JSON lines so it can be sent elsewhere. Warnings and errors by default, more
+  with `--verbose`. A trace shows what one conversation did; the log shows what the
+  application went through.
+- **Raw stream lines in traces,** as an option for checking how we use an API.
+- **`harness trace <file>`,** which prints a trace as a readable timeline.

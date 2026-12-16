@@ -188,6 +188,19 @@ async def test_usage_is_reported() -> None:
     assert RequestFinished(usage=usage) in events
 
 
+async def test_request_details_are_passed_on() -> None:
+    response = ResponseFinished(
+        message=ANSWER, stop_reason="done", request_id="req_1", processing_seconds=0.5
+    )
+    failure = ResponseFailed(error="Bad key", retryable=False, request_id="req_2")
+
+    finished = await run(FakeProvider([response]))
+    failed = await run(FakeProvider([failure]))
+
+    assert RequestFinished(request_id="req_1", processing_seconds=0.5) in finished
+    assert RequestFinished(error="Bad key", request_id="req_2") in failed
+
+
 @pytest.mark.parametrize(
     ("tool", "explanation"),
     [

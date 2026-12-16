@@ -36,7 +36,7 @@ RunStarted
 │  │  │  ├─ ToolCallWritingDelta     {"path": "READ
 │  │  │  ├─ ToolCallWritingDelta     ME.md"}
 │  │  ├─ ToolCallWritingFinished     call_1
-│  ├─ RequestFinished                usage
+│  ├─ RequestFinished                usage, request id
 │  ├─ MessageAdded                   AssistantMessage: reasoning + text + read call
 │  ├─ ToolStarted                    call_1: read, path=README.md
 │  ├─ ToolFinished                   call_1: file contents
@@ -68,8 +68,12 @@ decides what to do with it:
 | From the `ai` layer | What the loop does |
 |---|---|
 | Reasoning, text and tool call writing events | Passes them on unchanged |
-| `ResponseFinished` | Sends `RequestFinished`, then `MessageAdded` |
+| `ResponseFinished` | Sends `RequestFinished` with the usage, then `MessageAdded` |
 | `ResponseFailed` | Sends `RequestFinished` with the error |
+
+Both carry the provider's request id and how long it says it worked, when it sent them,
+and `RequestFinished` passes them on. They are the only details we keep from a reply's
+headers.
 
 ## A run that fails
 

@@ -111,11 +111,19 @@ async def _take_turn(
     assert response is not None, "_stream_safely always ends with a response"
 
     if isinstance(response, ResponseFailed):
-        yield RequestFinished(error=response.error)
+        yield RequestFinished(
+            error=response.error,
+            request_id=response.request_id,
+            processing_seconds=response.processing_seconds,
+        )
         yield RunFinished(reason="failed", turns=turn, error=response.error)
         return
 
-    yield RequestFinished(usage=response.usage)
+    yield RequestFinished(
+        usage=response.usage,
+        request_id=response.request_id,
+        processing_seconds=response.processing_seconds,
+    )
     reply = response.message
     yield MessageAdded(message=reply)
 

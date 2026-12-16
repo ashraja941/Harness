@@ -128,6 +128,12 @@ class ResponseFinished(DataModel):
     """`max_tokens` means the response was cut off, so it may be incomplete."""
     usage: Usage | None = None
     """None if the provider did not report it."""
+    request_id: str | None = None
+    """The provider's id for this request, which its support asks for. None if it did
+    not send one, for example when the connection failed."""
+    processing_seconds: float | None = None
+    """How long the provider says it worked on the request. Compared with the time we
+    measured, it shows how much was spent on the way there and back."""
 
 
 class ResponseFailed(DataModel):
@@ -137,6 +143,12 @@ class ResponseFailed(DataModel):
     error: str
     retryable: bool
     """True for temporary problems such as rate limits, False for a bad API key."""
+    request_id: str | None = None
+    """The provider's id for this request, which its support asks for. None if it did
+    not send one, for example when the connection failed."""
+    processing_seconds: float | None = None
+    """How long the provider says it worked on the request. Compared with the time we
+    measured, it shows how much was spent on the way there and back."""
 
 
 # How a response ended: the last event of every stream. This is a plain assignment

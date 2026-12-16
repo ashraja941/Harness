@@ -413,3 +413,39 @@ async def test_a_lost_connection_is_retryable() -> None:
     assert isinstance(event, ResponseFailed)
     assert event.retryable
     assert "ConnectError" in event.error
+
+
+# Request id and processing time
+
+
+DETAIL_HEADERS = {"x-request-id": "req_123", "openai-processing-ms": "250"}
+
+
+async def test_the_end_of_a_response_says_which_request_it_was() -> None:
+    def reply(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=FULL_STREAM, headers=DETAIL_HEADERS)
+
+    *_, last = await collect(create_provider(reply))
+
+    assert isinstance(last, ResponseFinished)
+    assert last.request_id == "req_123"
+    assert last.processing_seconds == 0.25
+
+
+async def test_an_error_reply_says_which_request_it_was() -> None:
+    def reply(request: httpx.Request) -> httpx.Response:
+        body = {"error": {"code": "invalid_api_key", "message": "Bad key."}}
+        return httpx.Response(401, json=body, headers=DETAIL_HEADERS)
+
+    [event] = await collect(create_provider(reply))
+
+    assert isinstance(event, ResponseFailed)
+    assert event.request_id == "req_123"
+
+
+async def test_without_those_headers_the_details_are_empty() -> None:
+    *_, last = await collect(create_provider(streaming(FULL_STREAM)))
+
+    assert isinstance(last, ResponseFinished)
+    assert last.request_id is None
+    assert last.processing_seconds is None

@@ -23,6 +23,7 @@ from harness.ai.events import (
     ReasoningStarted,
     ResponseFailed,
     ResponseFinished,
+    ResponseOutcome,
     TextDelta,
     TextStarted,
     ToolCallWritingDelta,
@@ -69,6 +70,8 @@ class OpenAIProvider:
     async def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
         reader = StreamReader(request.model)
         headers = {"Authorization": f"Bearer {self._api_key}"}
+        # What OpenAI said about the request, added to how the response ended.
+        details: dict[str, Any] = {}
         try:
             async with (
                 httpx.AsyncClient(transport=self._transport, timeout=TIMEOUT) as client,
@@ -79,12 +82,15 @@ class OpenAIProvider:
                     headers=headers,
                 ) as response,
             ):
+                details = _read_details(response.headers)
                 if response.status_code != 200:
                     await response.aread()
-                    yield _failure_from_status(response)
+                    yield _failure_from_status(response).model_copy(update=details)
                     return
                 async for data in _read_server_sent_events(response):
                     for event in reader.read(data):
+                        if isinstance(event, ResponseOutcome):
+                            event = event.model_copy(update=details)
                         yield event
                     if reader.finished:
                         return
@@ -100,7 +106,7 @@ class OpenAIProvider:
 
         for event in reader.close_open_blocks():
             yield event
-        yield failure
+        yield failure.model_copy(update=details)
 
 
 # 1. Our request -> OpenAI's JSON
@@ -353,6 +359,20 @@ async def _read_server_sent_events(
     async for line in response.aiter_lines():
         if line.startswith("data:"):
             yield json.loads(line.removeprefix("data:"))
+
+
+def _read_details(headers: httpx.Headers) -> dict[str, Any]:
+    """The only two headers we keep. Everything else, auth included, is left behind.
+
+    `x-request-id` is OpenAI's id for the request. `openai-processing-ms` is how long
+    OpenAI says it worked on it.
+    """
+    details: dict[str, Any] = {"request_id": headers.get("x-request-id")}
+    try:
+        details["processing_seconds"] = float(headers["openai-processing-ms"]) / 1000
+    except (KeyError, ValueError):
+        pass
+    return details
 
 
 # Errors

@@ -80,6 +80,10 @@ class RequestFinished(DataModel):
     """Tokens used, if the provider reported them."""
     error: str | None = None
     """What went wrong, or None if the response arrived."""
+    request_id: str | None = None
+    """The provider's id for this request, if it sent one."""
+    processing_seconds: float | None = None
+    """How long the provider says it worked on the request, if it said."""
 
 
 class MessageAdded(DataModel):

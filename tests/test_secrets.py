@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 import harness.cli
-from harness.ai.openai import OpenAIProvider
+from harness.ai.providers.openai import OpenAIProvider
 from harness.cli import main
 
 KEY = "sk-test-do-not-leak-0123456789"

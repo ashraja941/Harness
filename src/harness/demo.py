@@ -1,6 +1,5 @@
 """A conversation written in advance, to see the whole flow without a real model."""
 
-from harness.ai.fake import FakeProvider
 from harness.ai.messages import (
     AssistantBlock,
     AssistantMessage,
@@ -8,6 +7,7 @@ from harness.ai.messages import (
     TextBlock,
     ToolCallBlock,
 )
+from harness.ai.providers.fake import FakeProvider
 
 PROMPT = "What does the README say?"
 

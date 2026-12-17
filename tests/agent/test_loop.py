@@ -23,7 +23,6 @@ from harness.ai.events import (
     ToolCallWritingStarted,
     Usage,
 )
-from harness.ai.fake import FakeProvider
 from harness.ai.messages import (
     AssistantBlock,
     AssistantMessage,
@@ -35,6 +34,7 @@ from harness.ai.messages import (
     UserMessage,
 )
 from harness.ai.provider import ModelRequest, Provider
+from harness.ai.providers.fake import FakeProvider
 from harness.ai.tools import ToolSpec
 
 PROMPT = UserMessage(content="What does the README say?")

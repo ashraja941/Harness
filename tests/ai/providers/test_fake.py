@@ -15,7 +15,6 @@ from harness.ai.events import (
     ToolCallWritingFinished,
     ToolCallWritingStarted,
 )
-from harness.ai.fake import FakeProvider
 from harness.ai.messages import (
     AssistantMessage,
     ReasoningBlock,
@@ -24,6 +23,7 @@ from harness.ai.messages import (
     UserMessage,
 )
 from harness.ai.provider import ModelRequest, Provider
+from harness.ai.providers.fake import FakeProvider
 
 REQUEST = ModelRequest(
     model="fake", system="Be helpful.", messages=(UserMessage(content="hi"),)

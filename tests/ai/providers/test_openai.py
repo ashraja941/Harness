@@ -28,8 +28,8 @@ from harness.ai.messages import (
     ToolResultMessage,
     UserMessage,
 )
-from harness.ai.openai import OpenAIProvider, create_request_body
 from harness.ai.provider import ModelRequest
+from harness.ai.providers.openai import OpenAIProvider, create_request_body
 from harness.ai.tools import ToolSpec
 
 READ_SPEC = ToolSpec(

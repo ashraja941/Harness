@@ -6,7 +6,6 @@ from harness.agent.events import MessageAdded, RunFinished, RunStarted
 from harness.agent.tools import Tool
 from harness.ai.errors import ErrorInfo
 from harness.ai.events import ResponseFailed
-from harness.ai.fake import FakeProvider
 from harness.ai.messages import (
     AssistantMessage,
     Message,
@@ -15,6 +14,7 @@ from harness.ai.messages import (
     ToolResultMessage,
     UserMessage,
 )
+from harness.ai.providers.fake import FakeProvider
 from harness.ai.tools import ToolSpec
 
 

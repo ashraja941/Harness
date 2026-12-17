@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from harness.agent.agent import Agent
-from harness.ai.openai import OpenAIProvider
+from harness.ai.providers.openai import OpenAIProvider
 from harness.coding.read import create_read_tool
 from harness.demo import PROMPT, create_demo_provider
 from harness.frontends.print_events import print_events

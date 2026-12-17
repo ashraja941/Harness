@@ -30,7 +30,7 @@ settle its open questions with the owner. Update the plan when a milestone ends.
 - A **run** is everything after one prompt. A **turn** is one model reply plus its tools.
   A **request** is only the model responding. `docs/events.md` shows the order; update it
   whenever the events change.
-- Only provider adapters know a provider's wire format.
+- Only provider adapters, in `ai/providers/`, know a provider's wire format.
 - When adding a provider, record its prompt order and caching rules in
   `docs/context-notes.md`, with a link to the docs they came from.
 - Never write API keys or auth headers to traces, logs or sessions.

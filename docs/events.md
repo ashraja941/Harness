@@ -64,7 +64,13 @@ that the model is thinking.
 
 ```text
 ai  --ProviderEvent-->  agent loop  --AgentEvent-->  frontend
+                        agent       <--AgentCommand--  frontend
 ```
+
+Events go up and commands come down, and both are plain data. There are two commands,
+in `src/harness/agent/commands.py`: `Prompt`, which starts a run, and `Cancel`, which
+stops the one that is going. A cancelled run still finishes everything it started, and
+ends with `RunFinished` with reason `cancelled`.
 
 A frontend never talks to the `ai` layer. The loop receives each provider event and
 decides what to do with it:
@@ -155,5 +161,6 @@ also has a `hint`, saying what a person could do about it.
 ## To add later
 
 - Live progress from a running tool, with the shell tool.
-- Cancelling, with the interactive frontend.
+- What a cancel does halfway through a reply or a tool. The `Cancel` command and the
+  `cancelled` reason exist, but nothing acts on them yet.
 - Events from outside the loop, such as compaction. Tau keeps these in its outer layer.

@@ -363,9 +363,9 @@ contracts between layers are in place and enforced by tests:
 
 **What is still thin or missing**, so you know where the gaps are while reading:
 
-- **Commands.** Going down is still a method call, `agent.run(prompt)`. There are no
-  command objects yet, so there is no cancel. That comes with the interactive terminal
-  in milestone 3.
+- **Commands.** `agent/commands.py` has `Prompt` and `Cancel`, but nothing takes them
+  yet: going down is still a method call, `agent.run(prompt)`, so there is no cancel.
+  That comes next in milestone 3.
 - **Settings.** `coding/settings.py` loads `~/.harness/settings.json`, and flags go on
   top. Saving comes later, for the settings page.
 - **Retries** work, but only as far as the tests with the fake provider show. They

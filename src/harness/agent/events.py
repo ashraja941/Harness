@@ -47,8 +47,9 @@ class RunFinished(DataModel):
     """The agent has stopped and is ready for another prompt."""
 
     type: Literal["run_finished"] = "run_finished"
-    reason: Literal["done", "max_tokens", "turn_limit", "failed"]
-    """Why it stopped. Only `done` means the model gave a final answer."""
+    reason: Literal["done", "max_tokens", "turn_limit", "failed", "cancelled"]
+    """Why it stopped. Only `done` means the model gave a final answer. `cancelled`
+    means a frontend sent Cancel."""
     turns: int
     """How many turns were started."""
     error: ErrorInfo | None = None

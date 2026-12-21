@@ -18,10 +18,11 @@ context fills up.
 
 ## Where we are
 
-**Finished:** the types, and milestone 1. `uv run harness --demo` runs a scripted
-conversation and prints every event.
+**Finished:** the types, milestone 1 and milestone 2. `uv run harness "question"` asks
+OpenAI, uses `read`, retries what can be retried, and saves a trace when asked or when
+something fails. `uv run harness --demo` does the same with a scripted model.
 
-**Next:** milestone 2, a real model.
+**Next:** milestone 3, a conversation.
 
 Each milestone builds the basic version first and checks it against "Done when". Extras
 come after that, in their own small changes.
@@ -98,8 +99,7 @@ repo using `read`.
 **Status:** steps 1 to 6 work against the real API. In step 7, errors (7.1 and 7.2)
 and settings (7.3 and 7.4, with flags on top) are done. Retries (7.5) work in the loop,
 tested with the fake provider, and exit codes (7.6) are done. Saving settings waits
-for the settings page. What is left of milestone 2 is checking "Done when" with a real
-run.
+for the settings page, in milestone 3.
 
 #### Settings, in detail
 
@@ -183,7 +183,18 @@ to defaults without saying so.
   typo does not go unnoticed. Bad values still stop the command.
 
 **Done when:** it answers a question about this repo using `read`, and we can open the
-trace and explain every part of it.
+trace and explain every part of it. ✅
+
+**What the real run showed** (2026-12-20, `gpt-6-luna`, two turns, about $0.00013):
+
+- The first request waited 1.57s for its first event, but OpenAI says it worked for
+  only 0.37s. The rest is connecting and queueing. The second request reused the
+  connection, and its gap was about 0.13s.
+- Nothing was cached: OpenAI only caches prompts of 1,024 tokens or more, and ours was
+  595. Milestone 5 will need longer conversations to show caching.
+- With no effort set, the model sent no reasoning at all, not even an empty block.
+- Nothing failed, so retries are still only tested with the fake provider.
+- 106 of the 126 trace records were deltas.
 
 ### 3. A conversation
 
@@ -271,6 +282,9 @@ subagents, MCP, skills, a sandbox, and running the backend as a server.
   application went through.
 - **Raw stream lines in traces,** as an option for checking how we use an API.
 - **`harness trace <file>`,** which prints a trace as a readable timeline.
+- **When the reply's headers arrived,** on `RequestFinished`, to split the wait before
+  the first event into connecting and queueing on one side and the model on the other.
+  In the first real run, 1.2s of a 1.57s wait could not be explained.
 - **`--json`,** which prints every event as JSON Lines instead of text, so a script can
   read why a run failed. Events are already JSON, so it costs little. Pi's JSON mode
   does the same (`packages/coding-agent/docs/json.md`).

@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Sequence
 
 from harness.agent.events import AgentEvent, MessageAdded
 from harness.agent.loop import run_loop
+from harness.agent.retry import DEFAULT_RETRY, RetryPolicy
 from harness.agent.tools import Tool
 from harness.ai.messages import Message
 from harness.ai.provider import Effort, Provider
@@ -27,6 +28,7 @@ class Agent:
         max_turns: int = 50,
         effort: Effort | None = None,
         max_output_tokens: int | None = None,
+        retry: RetryPolicy = DEFAULT_RETRY,
     ) -> None:
         self._provider = provider
         self._model = model
@@ -36,6 +38,7 @@ class Agent:
         self._max_turns = max_turns
         self._effort = effort
         self._max_output_tokens = max_output_tokens
+        self._retry = retry
         self._running = False
 
     @property
@@ -63,6 +66,7 @@ class Agent:
                 max_turns=self._max_turns,
                 effort=self._effort,
                 max_output_tokens=self._max_output_tokens,
+                retry=self._retry,
             ):
                 # Before passing it on, so the history is never behind the frontend.
                 if isinstance(event, MessageAdded):

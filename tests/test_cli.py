@@ -101,7 +101,7 @@ def test_a_failed_run_saves_a_trace_by_itself(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     failure = ResponseFailed(
-        error=ErrorInfo(kind="network", message="Connection lost", retryable=True)
+        error=ErrorInfo(kind="auth", message="Bad key", retryable=False)
     )
     monkeypatch.setattr(
         harness.cli, "create_demo_provider", lambda: FakeProvider([failure])

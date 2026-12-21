@@ -75,6 +75,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             system=SYSTEM,
             tools=[create_read_tool(folder)],
             max_turns=settings.max_turns,
+            retry=settings.retry,
         )
         return _run(agent, PROMPT, folder, trace=options.trace)
     if options.prompt is None:
@@ -93,6 +94,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         tools=[create_read_tool(folder)],
         max_turns=settings.max_turns,
         effort=settings.effort,
+        retry=settings.retry,
     )
     return _run(agent, options.prompt, folder, trace=options.trace)
 

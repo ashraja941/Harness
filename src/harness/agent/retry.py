@@ -43,6 +43,10 @@ class RetryPolicy(DataModel):
         return self
 
 
+DEFAULT_RETRY = RetryPolicy()
+"""The policy used when none is given. Frozen, so it is safe to share."""
+
+
 def retry_wait(
     policy: RetryPolicy, attempt: int, error: ErrorInfo, jitter: float
 ) -> float | None:

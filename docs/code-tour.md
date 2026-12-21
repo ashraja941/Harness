@@ -227,10 +227,11 @@ actually sent. `run` only ever receives arguments that passed. A model's mistake
 becomes a `ToolError` whose message tells the model what to fix. `_SchemaWithoutTitles`
 removes words from the schema that the model would pay for and not need.
 
-### `agent/loop.py` (219 lines)
+### `agent/loop.py` (279 lines)
 
 The heart of the agent. `run_loop` does one run; `_take_turn` does one turn;
-`_run_tool` runs one tool; `_stream_safely` protects the loop from a broken provider.
+`_ask_model` sends one request, again if it may; `_run_tool` runs one tool;
+`_stream_safely` protects the loop from a broken provider.
 
 **Pay attention to:**
 
@@ -246,10 +247,16 @@ The heart of the agent. `run_loop` does one run; `_take_turn` does one turn;
   The loop never changes the history passed in.
 - **`_run_tool` never raises.** A missing tool, a `ToolError`, or a crash all become a
   result the model reads. A failing tool does not stop the run; the model decides.
+- **`_ask_model` retries.** A failed request is sent again only if the error is
+  retryable, retries are left (`retry_wait` in `agent/retry.py` decides, and how long
+  to wait), and nothing was streamed yet. Each attempt has its own `RequestStarted`
+  and `RequestFinished`, with `RetryWaiting` between them. The retry count is a local
+  variable, so each request starts with its full set. The wait is a `sleep` passed in,
+  so tests never really wait.
 - **`_stream_safely`** guarantees, whatever the provider does, that everything it
   started is finished and the last event is a `ResponseFinished` or `ResponseFailed`.
 
-### `agent/agent.py` (72 lines)
+### `agent/agent.py` (76 lines)
 
 `Agent`: one conversation. It keeps the history between runs and the settings for
 each one, and refuses to start a second run while one is going.
@@ -307,7 +314,7 @@ still be written after a failure even if nobody asked for one.
 
 ## Outside the layers: putting it together
 
-### `cli.py` (116 lines)
+### `cli.py` (140 lines)
 
 The `harness` command: reads the flags, loads `.env`, builds an `Agent` with a provider
 and tools, and passes its events through the trace recorder to the printer.
@@ -359,6 +366,6 @@ contracts between layers are in place and enforced by tests:
   in milestone 3.
 - **Settings.** `coding/settings.py` loads `~/.harness/settings.json`, and flags go on
   top. Saving comes later, for the settings page.
-- **Retries.** Errors say whether a retry could help, and the `RetryPolicy` and the
-  `RetryWaiting` event exist, but the loop does not retry yet.
+- **Retries** work, but only as far as the tests with the fake provider show. They
+  have not been seen against the real API yet.
 - **The `coding` layer** has only `read`. The system prompt is one sentence in `cli.py`.

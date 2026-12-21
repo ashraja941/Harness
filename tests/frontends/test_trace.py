@@ -56,7 +56,7 @@ async def test_a_failed_run_is_noticed() -> None:
     await consume(ok.watch(create_agent(HELLO).run("hello")))
     broken = TraceRecorder()
     failure = ResponseFailed(
-        error=ErrorInfo(kind="network", message="Connection lost", retryable=True)
+        error=ErrorInfo(kind="auth", message="Bad key", retryable=False)
     )
     await consume(broken.watch(create_agent(failure).run("hello")))
 

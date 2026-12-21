@@ -94,9 +94,9 @@ repo using `read`.
    7. With milestone 3: a settings page that edits and saves the same file.
 
 **Status:** steps 1 to 6 work against the real API. In step 7, errors (7.1 and 7.2)
-and settings (7.3 and 7.4, with flags on top) are done. Retries (7.5) are in progress:
-the `RetryWaiting` event exists, and the loop does not send it yet. Saving settings
-waits for the settings page.
+and settings (7.3 and 7.4, with flags on top) are done. Retries (7.5) work in the loop,
+tested with the fake provider. Exit codes (7.6) are next. Saving settings waits for
+the settings page.
 
 #### Settings, in detail
 

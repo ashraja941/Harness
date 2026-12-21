@@ -103,7 +103,7 @@ async def test_only_one_run_at_a_time() -> None:
 
 async def test_can_run_again_after_a_failure() -> None:
     failure = ResponseFailed(
-        error=ErrorInfo(kind="network", message="Connection lost", retryable=True)
+        error=ErrorInfo(kind="auth", message="Bad key", retryable=False)
     )
     agent = create_agent(FakeProvider([failure, answer("Back.")]))
 

@@ -67,10 +67,16 @@ def refuse_connection(request: httpx.Request) -> httpx.Response:
 )
 def test_the_key_appears_in_no_trace_and_no_output(
     server: Any,
+    home: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    # Failures that can be retried are, so retries are checked too, with tiny waits.
+    (home / ".harness").mkdir()
+    (home / ".harness" / "settings.json").write_text(
+        '{"retry": {"first_wait_seconds": 0.001}}'
+    )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     monkeypatch.setattr(

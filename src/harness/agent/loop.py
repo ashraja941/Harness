@@ -3,21 +3,31 @@
 See docs/events.md for the events this sends and the order they come in.
 """
 
+import asyncio
 import copy
 import logging
-from collections.abc import AsyncIterator, Mapping, Sequence
+import random
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 
 from harness.agent.events import (
     AgentEvent,
     MessageAdded,
     RequestFinished,
     RequestStarted,
+    RetryWaiting,
     RunFinished,
     RunStarted,
     ToolFinished,
     ToolStarted,
     TurnFinished,
     TurnStarted,
+)
+from harness.agent.retry import (
+    DEFAULT_RETRY,
+    LARGEST_JITTER,
+    SMALLEST_JITTER,
+    RetryPolicy,
+    retry_wait,
 )
 from harness.agent.tools import Tool, ToolError
 from harness.ai.errors import ErrorInfo
@@ -34,6 +44,9 @@ from harness.ai.provider import Effort, ModelRequest, Provider
 
 logger = logging.getLogger(__name__)
 
+type Sleep = Callable[[float], Awaitable[None]]
+"""Waits a number of seconds. Tests pass one that returns at once."""
+
 
 async def run_loop(
     *,
@@ -46,6 +59,8 @@ async def run_loop(
     max_turns: int = 50,
     effort: Effort | None = None,
     max_output_tokens: int | None = None,
+    retry: RetryPolicy = DEFAULT_RETRY,
+    sleep: Sleep = asyncio.sleep,
 ) -> AsyncIterator[AgentEvent]:
     """Do one run: everything that happens after one prompt.
 
@@ -74,7 +89,9 @@ async def run_loop(
             max_output_tokens=max_output_tokens,
         )
         stop: RunFinished | None = None
-        async for event in _take_turn(turn, provider, request, tools_by_name):
+        async for event in _take_turn(
+            turn, provider, request, tools_by_name, retry, sleep
+        ):
             if isinstance(event, RunFinished):
                 stop = event
                 continue
@@ -95,36 +112,28 @@ async def _take_turn(
     provider: Provider,
     request: ModelRequest,
     tools: Mapping[str, Tool],
+    retry: RetryPolicy,
+    sleep: Sleep,
 ) -> AsyncIterator[AgentEvent]:
     """Do one turn: ask the model, then run the tools it asked for.
 
     If the run should stop after this turn, the last event is the RunFinished to send.
     It is held back by the caller until the turn has been closed.
     """
-    # 1. Ask the model what to do, passing its events on as they arrive.
-    yield RequestStarted()
+    # 1. Ask the model what to do, passing its events on as they arrive. A failed
+    #    request may be sent again in here, so a failure is the last one.
     response: ResponseOutcome | None = None
-    async for event in _stream_safely(provider, request):
+    async for event in _ask_model(provider, request, retry, sleep):
         if isinstance(event, ResponseOutcome):
             response = event
         else:
             yield event
-    assert response is not None, "_stream_safely always ends with a response"
+    assert response is not None, "_ask_model always ends with a response"
 
     if isinstance(response, ResponseFailed):
-        yield RequestFinished(
-            error=response.error,
-            request_id=response.request_id,
-            processing_seconds=response.processing_seconds,
-        )
         yield RunFinished(reason="failed", turns=turn, error=response.error)
         return
 
-    yield RequestFinished(
-        usage=response.usage,
-        request_id=response.request_id,
-        processing_seconds=response.processing_seconds,
-    )
     reply = response.message
     yield MessageAdded(message=reply)
 
@@ -149,6 +158,57 @@ async def _take_turn(
         result = await _run_tool(call, tools)
         yield ToolFinished(result=result)
         yield MessageAdded(message=result)
+
+
+async def _ask_model(
+    provider: Provider, request: ModelRequest, retry: RetryPolicy, sleep: Sleep
+) -> AsyncIterator[AgentEvent | ResponseOutcome]:
+    """Send the request until it works, or until trying again is no use.
+
+    Each attempt is a request of its own, from RequestStarted to RequestFinished.
+    The last item is the outcome of the last attempt, for the caller to act on.
+    """
+    retries = 0
+    while True:
+        yield RequestStarted()
+        response: ResponseOutcome | None = None
+        streamed = False
+        async for event in _stream_safely(provider, request):
+            if isinstance(event, ResponseOutcome):
+                response = event
+            else:
+                streamed = True
+                yield event
+        assert response is not None, "_stream_safely always ends with a response"
+
+        if not isinstance(response, ResponseFailed):
+            yield RequestFinished(
+                usage=response.usage,
+                request_id=response.request_id,
+                processing_seconds=response.processing_seconds,
+            )
+            yield response
+            return
+
+        yield RequestFinished(
+            error=response.error,
+            request_id=response.request_id,
+            processing_seconds=response.processing_seconds,
+        )
+        # Never after part of a reply was shown: sending it again would show it twice.
+        jitter = random.uniform(SMALLEST_JITTER, LARGEST_JITTER)
+        wait = (
+            None if streamed else retry_wait(retry, retries + 1, response.error, jitter)
+        )
+        if wait is None:
+            yield response
+            return
+
+        retries += 1
+        yield RetryWaiting(
+            attempt=retries, max_retries=retry.max_retries, wait_seconds=wait
+        )
+        await sleep(wait)
 
 
 async def _run_tool(

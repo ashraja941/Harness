@@ -7,11 +7,19 @@ from harness.agent.events import (
     AgentEvent,
     MessageAdded,
     RequestFinished,
+    RequestStarted,
+    RetryWaiting,
     RunFinished,
     ToolFinished,
     ToolStarted,
 )
 from harness.agent.loop import run_loop
+from harness.agent.retry import (
+    DEFAULT_RETRY,
+    LARGEST_JITTER,
+    SMALLEST_JITTER,
+    RetryPolicy,
+)
 from harness.agent.tools import Tool, ToolError
 from harness.ai.errors import ErrorInfo
 from harness.ai.events import (
@@ -94,9 +102,21 @@ def assert_everything_is_closed(events: Sequence[AgentEvent]) -> None:
 
 
 async def run(
-    provider: Provider, history: Sequence[Message] = (), max_turns: int = 50
+    provider: Provider,
+    history: Sequence[Message] = (),
+    max_turns: int = 50,
+    retry: RetryPolicy = DEFAULT_RETRY,
+    slept: list[float] | None = None,
 ) -> list[AgentEvent]:
-    """Do a run with the test tools, and check the start and end rule every time."""
+    """Do a run with the test tools, and check the start and end rule every time.
+
+    Nothing really waits: each wait is added to `slept` instead.
+    """
+
+    async def sleep(seconds: float) -> None:
+        if slept is not None:
+            slept.append(seconds)
+
     events = [
         event
         async for event in run_loop(
@@ -107,6 +127,8 @@ async def run(
             history=history,
             prompt=PROMPT.content,
             max_turns=max_turns,
+            retry=retry,
+            sleep=sleep,
         )
     ]
     assert_everything_is_closed(events)
@@ -320,3 +342,98 @@ async def test_turn_limit_stops_a_model_that_never_finishes() -> None:
 
     assert len(provider.requests) == 3
     assert events[-1] == RunFinished(reason="turn_limit", turns=3)
+
+
+def waits(events: Sequence[AgentEvent]) -> list[RetryWaiting]:
+    return [event for event in events if isinstance(event, RetryWaiting)]
+
+
+async def test_a_failed_request_is_sent_again_after_a_wait() -> None:
+    provider = FakeProvider([ResponseFailed(error=LOST), ANSWER])
+    slept: list[float] = []
+
+    events = await run(provider, slept=slept)
+
+    [waiting] = waits(events)
+    assert waiting.attempt == 1
+    assert waiting.max_retries == 2
+    assert SMALLEST_JITTER <= waiting.wait_seconds <= LARGEST_JITTER
+    assert slept == [waiting.wait_seconds]
+    # The same request, sent twice, in the same turn.
+    assert provider.requests[0] == provider.requests[1]
+    assert added(events) == [PROMPT, ANSWER]
+    assert events[-1] == RunFinished(reason="done", turns=1)
+
+
+async def test_the_wait_comes_between_the_two_requests() -> None:
+    events = await run(FakeProvider([ResponseFailed(error=LOST), ANSWER]))
+
+    position = next(
+        i for i, event in enumerate(events) if isinstance(event, RetryWaiting)
+    )
+    assert events[position - 1] == RequestFinished(error=LOST)
+    assert events[position + 1] == RequestStarted()
+
+
+async def test_the_run_fails_when_the_retries_run_out() -> None:
+    provider = FakeProvider([ResponseFailed(error=LOST)] * 3)
+
+    events = await run(provider)
+
+    assert [waiting.attempt for waiting in waits(events)] == [1, 2]
+    assert len(provider.requests) == 3
+    assert added(events) == [PROMPT]
+    assert events[-1] == RunFinished(reason="failed", turns=1, error=LOST)
+
+
+async def test_the_providers_wait_is_used() -> None:
+    busy = ErrorInfo(
+        kind="rate_limit", message="Slow down", retryable=True, retry_after_seconds=7
+    )
+    slept: list[float] = []
+
+    await run(FakeProvider([ResponseFailed(error=busy), ANSWER]), slept=slept)
+
+    assert slept == [7]
+
+
+@pytest.mark.parametrize(
+    ("error", "retry"),
+    [
+        (BAD_KEY, RetryPolicy()),
+        (LOST, RetryPolicy(max_retries=0)),
+    ],
+)
+async def test_no_retry_when_it_cannot_help_or_is_turned_off(
+    error: ErrorInfo, retry: RetryPolicy
+) -> None:
+    slept: list[float] = []
+
+    events = await run(
+        FakeProvider([ResponseFailed(error=error)]), retry=retry, slept=slept
+    )
+
+    assert waits(events) == []
+    assert slept == []
+    assert events[-1] == RunFinished(reason="failed", turns=1, error=error)
+
+
+async def test_no_retry_once_part_of_the_reply_was_shown() -> None:
+    slept: list[float] = []
+
+    events = await run(BrokenProvider(ResponseFailed(error=LOST)), slept=slept)
+
+    assert waits(events) == []
+    assert slept == []
+    assert events[-1] == RunFinished(reason="failed", turns=1, error=LOST)
+
+
+async def test_each_request_gets_its_own_retries() -> None:
+    provider = FakeProvider(
+        [ResponseFailed(error=LOST), reply(call()), ResponseFailed(error=LOST), ANSWER]
+    )
+
+    events = await run(provider, retry=RetryPolicy(max_retries=1))
+
+    assert [waiting.attempt for waiting in waits(events)] == [1, 1]
+    assert events[-1] == RunFinished(reason="done", turns=2)

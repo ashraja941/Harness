@@ -9,6 +9,7 @@ never a setting. It stays in the environment, so a settings file is safe to shar
 """
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -80,6 +81,19 @@ def load_settings(path: Path) -> tuple[Settings, list[str]]:
 
     warnings = [f'{path}: unknown setting "{name}", ignored' for name in unknown]
     return settings, warnings
+
+
+def apply_overrides(settings: Settings, overrides: Mapping[str, object]) -> Settings:
+    """Replace some settings, such as from flags, checking them like the file.
+
+    A value of None means it was not given, so the setting keeps its value.
+    """
+    given = {name: value for name, value in overrides.items() if value is not None}
+    try:
+        return Settings.model_validate(settings.model_dump() | given)
+    except ValidationError as error:
+        problems = "\n".join(_describe(problem) for problem in error.errors())
+        raise SettingsError(f"Bad option:\n{problems}") from error
 
 
 def _drop_unknown(

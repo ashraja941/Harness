@@ -7,6 +7,7 @@ from harness.agent.retry import RetryPolicy
 from harness.coding.settings import (
     Settings,
     SettingsError,
+    apply_overrides,
     load_settings,
     user_settings_path,
 )
@@ -130,3 +131,20 @@ def test_a_broken_file_is_refused(tmp_path: Path, text: str, expected: str) -> N
 
 def test_the_user_file_is_in_the_home_folder(home: Path) -> None:
     assert user_settings_path() == home / ".harness" / "settings.json"
+
+
+def test_overrides_replace_only_the_values_given() -> None:
+    settings = Settings(model="gpt-6.3-astra", effort="high", max_turns=5)
+
+    changed = apply_overrides(settings, {"model": "gpt-6-luna", "effort": None})
+
+    assert changed == Settings(model="gpt-6-luna", effort="high", max_turns=5)
+
+
+def test_a_bad_override_is_refused_like_a_bad_file() -> None:
+    with pytest.raises(SettingsError) as error:
+        apply_overrides(Settings(), {"model": ""})
+
+    assert str(error.value) == (
+        'Bad option:\n  model: String should have at least 1 character, not ""'
+    )

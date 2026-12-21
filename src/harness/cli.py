@@ -12,7 +12,12 @@ from pathlib import Path
 from harness.agent.agent import Agent
 from harness.ai.providers.openai import OpenAIProvider
 from harness.coding.read import create_read_tool
-from harness.coding.settings import SettingsError, load_settings, user_settings_path
+from harness.coding.settings import (
+    SettingsError,
+    apply_overrides,
+    load_settings,
+    user_settings_path,
+)
 from harness.demo import PROMPT, create_demo_provider
 from harness.frontends.print_events import print_events
 from harness.frontends.trace import TraceRecorder
@@ -39,14 +44,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--model",
-        default=settings.model,
-        help=f"OpenAI model (default: {settings.model})",
+        help=f"OpenAI model (now: {settings.model})",
     )
     parser.add_argument(
         "--effort",
         choices=["low", "medium", "high"],
-        default=settings.effort,
-        help="how hard the model thinks (default: the model's own default)",
+        help="how hard the model thinks "
+        f"(now: {settings.effort or "the model's own default"})",
     )
     parser.add_argument(
         "--trace",
@@ -54,6 +58,14 @@ def main(arguments: Sequence[str] | None = None) -> int:
         help="save every event to traces/ (always done when a run fails)",
     )
     options = parser.parse_args(arguments)
+    # Flags win over the settings file. A flag that was not given is None.
+    try:
+        settings = apply_overrides(
+            settings, {"model": options.model, "effort": options.effort}
+        )
+    except SettingsError as error:
+        print(error)
+        return 1
     folder = Path.cwd()
 
     if options.demo:
@@ -76,11 +88,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
         return 1
     agent = Agent(
         provider=OpenAIProvider(api_key),
-        model=options.model,
+        model=settings.model,
         system=SYSTEM,
         tools=[create_read_tool(folder)],
         max_turns=settings.max_turns,
-        effort=options.effort,
+        effort=settings.effort,
     )
     return _run(agent, options.prompt, folder, trace=options.trace)
 

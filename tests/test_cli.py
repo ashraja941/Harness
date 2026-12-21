@@ -160,3 +160,56 @@ def test_unknown_settings_are_shown_and_the_command_still_runs(
     assert capsys.readouterr().out.startswith(
         f'{home / ".harness" / "settings.json"}: unknown setting "colour", ignored\n'
     )
+
+
+def agent_options(
+    home: Path, monkeypatch: pytest.MonkeyPatch, settings: str, flags: list[str]
+) -> dict[str, object]:
+    """Run the command with a settings file and flags, and return how the agent was
+    made. Nothing is sent: the run itself is replaced."""
+    (home / ".harness").mkdir()
+    (home / ".harness" / "settings.json").write_text(settings)
+    monkeypatch.chdir(home)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    made: dict[str, object] = {}
+
+    def record_agent(**options: object) -> None:
+        made.update(options)
+
+    monkeypatch.setattr(harness.cli, "Agent", record_agent)
+    monkeypatch.setattr(harness.cli, "_run", lambda *args, **kwargs: 0)
+    assert main([*flags, "hello"]) == 0
+    return made
+
+
+def test_the_settings_file_is_used_without_flags(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = agent_options(
+        home, monkeypatch, '{"model": "gpt-6.3-astra", "effort": "high"}', []
+    )
+
+    assert (made["model"], made["effort"]) == ("gpt-6.3-astra", "high")
+
+
+def test_flags_win_over_the_settings_file(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = agent_options(
+        home,
+        monkeypatch,
+        '{"model": "gpt-6.3-astra", "effort": "high", "max_turns": 7}',
+        ["--model", "gpt-6-luna", "--effort", "low"],
+    )
+
+    assert (made["model"], made["effort"]) == ("gpt-6-luna", "low")
+    assert made["max_turns"] == 7
+
+
+def test_a_bad_flag_stops_the_command(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    assert main(["--model", "", "hello"]) == 1
+    assert "model: String should have at least 1 character" in capsys.readouterr().out

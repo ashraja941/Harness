@@ -31,7 +31,9 @@ def test_demo_shows_a_complete_run(
 
 def test_without_options_it_shows_help(capsys: pytest.CaptureFixture[str]) -> None:
     assert main([]) == 0
-    assert "--demo" in capsys.readouterr().out
+    help_text = capsys.readouterr().out
+    assert "--demo" in help_text
+    assert "exit codes:" in help_text
 
 
 def test_a_prompt_needs_an_api_key(
@@ -40,7 +42,7 @@ def test_a_prompt_needs_an_api_key(
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    assert main(["hello"]) == 1
+    assert main(["hello"]) == 2
     assert "OPENAI_API_KEY" in capsys.readouterr().out
 
 
@@ -139,7 +141,7 @@ def test_a_bad_settings_file_stops_the_command(
     (home / ".harness").mkdir()
     (home / ".harness" / "settings.json").write_text('{"max_turns": 0}')
 
-    assert main(["--demo"]) == 1
+    assert main(["--demo"]) == 2
     assert "max_turns: Input should be greater than or equal to 1, not 0" in (
         capsys.readouterr().out
     )
@@ -211,5 +213,25 @@ def test_a_bad_flag_stops_the_command(
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
 
-    assert main(["--model", "", "hello"]) == 1
+    assert main(["--model", "", "hello"]) == 2
     assert "model: String should have at least 1 character" in capsys.readouterr().out
+
+
+def test_ctrl_c_exits_with_130_and_saves_a_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def interrupted_frontend(events: AsyncIterable[AgentEvent]) -> bool:
+        async for _ in events:
+            raise KeyboardInterrupt
+        return True
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(harness.cli, "print_events", interrupted_frontend)
+
+    assert main(["--demo"]) == 130
+
+    [records] = saved_traces(tmp_path)
+    assert [record.event for record in records] == [RunStarted()]
+    output = capsys.readouterr().out
+    assert "Stopped." in output
+    assert "Traceback" not in output

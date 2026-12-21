@@ -24,18 +24,37 @@ from harness.frontends.trace import TraceRecorder
 
 SYSTEM = "You are a coding agent."
 
+# Exit codes, following the usual Unix habits. Scripts only learn whether it worked;
+# what went wrong is in the output and the trace.
+EXIT_OK = 0
+EXIT_NO_ANSWER = 1
+EXIT_USAGE = 2  # also what argparse uses for a bad flag
+EXIT_INTERRUPTED = 130  # 128 + SIGINT, what shells report after Ctrl+C
+
+EXIT_CODES_HELP = f"""\
+exit codes:
+  {EXIT_OK}    the model gave a final answer
+  {EXIT_NO_ANSWER}    no final answer: it failed, was cut off or hit the turn limit
+  {EXIT_USAGE}    used wrongly, nothing was sent: bad flags or settings, or no API key
+  {EXIT_INTERRUPTED}  stopped with Ctrl+C"""
+
 
 def main(arguments: Sequence[str] | None = None) -> int:
-    """Run the command and return its exit code: 0 if it worked, 1 if it did not."""
+    """Run the command and return its exit code, one of the EXIT_... values."""
     _use_utf8_output()
     try:
         settings, warnings = load_settings(user_settings_path())
     except SettingsError as error:
         print(error)
-        return 1
+        return EXIT_USAGE
     for warning in warnings:
         print(warning)
-    parser = argparse.ArgumentParser(prog="harness", description="A coding agent.")
+    parser = argparse.ArgumentParser(
+        prog="harness",
+        description="A coding agent.",
+        epilog=EXIT_CODES_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("prompt", nargs="?", help="what to ask the model")
     parser.add_argument(
         "--demo",
@@ -65,7 +84,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         )
     except SettingsError as error:
         print(error)
-        return 1
+        return EXIT_USAGE
     folder = Path.cwd()
 
     if options.demo:
@@ -80,13 +99,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
         return _run(agent, PROMPT, folder, trace=options.trace)
     if options.prompt is None:
         parser.print_help()
-        return 0
+        return EXIT_OK
 
     _load_env_file(folder / ".env")
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         print("Set OPENAI_API_KEY, or put it in a .env file in this folder.")
-        return 1
+        return EXIT_USAGE
     agent = Agent(
         provider=OpenAIProvider(api_key),
         model=settings.model,
@@ -102,20 +121,25 @@ def main(arguments: Sequence[str] | None = None) -> int:
 def _run(agent: Agent, prompt: str, folder: Path, *, trace: bool) -> int:
     """Run one prompt, printing its events, and save a trace if one is needed.
 
-    A trace is saved when asked for, when a run failed, or when our own code crashed,
-    because those are the times one is needed to find out what happened.
+    A trace is saved when asked for, when a run failed, when our own code crashed or
+    when Ctrl+C stopped it, because those are the times one is needed to find out what
+    happened.
     """
     recorder = TraceRecorder()
     crashed = True
     try:
         succeeded = asyncio.run(print_events(recorder.watch(agent.run(prompt))))
         crashed = False
+    except KeyboardInterrupt:
+        # Asked for, so not shown as a crash. The trace is still saved below.
+        print("\nStopped.")
+        return EXIT_INTERRUPTED
     finally:
         if trace or crashed or recorder.failed:
             path = folder / "traces" / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.jsonl"
             recorder.write(path)
             print(f"Trace saved to {path}")
-    return 0 if succeeded else 1
+    return EXIT_OK if succeeded else EXIT_NO_ANSWER
 
 
 def _load_env_file(path: Path) -> None:

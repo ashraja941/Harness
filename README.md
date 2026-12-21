@@ -31,7 +31,9 @@ ai          messages, tool specs, provider events, model adapters
 It answers one question at a time using OpenAI and a `read` tool:
 `uv run harness "What does README.md say?"`, with `OPENAI_API_KEY` in `.env`.
 `uv run harness --demo` runs a scripted conversation with no key. `--trace` saves every
-event to `traces/`, and a trace is saved by itself when a run fails.
+event to `traces/`, and a trace is saved by itself when a run fails. It exits with 0
+when the model gave a final answer, 1 when it did not, 2 when it was used wrongly and
+130 after Ctrl+C; `uv run harness --help` lists them.
 
 [docs/code-tour.md](docs/code-tour.md) explains every file.
 [docs/plan.md](docs/plan.md) has the direction, the milestones and where we are.

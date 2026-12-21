@@ -314,14 +314,16 @@ still be written after a failure even if nobody asked for one.
 
 ## Outside the layers: putting it together
 
-### `cli.py` (140 lines)
+### `cli.py` (164 lines)
 
 The `harness` command: reads the flags, loads `.env`, builds an `Agent` with a provider
 and tools, and passes its events through the trace recorder to the printer.
 
 **Pay attention to `_run`.** Its `finally` block writes a trace when you asked for one,
 when a run failed, or when our own code crashed, because a crash is when a trace is
-needed most. Also note that `cli.py` is the only file that chooses a provider, a model
+needed most. Ctrl+C is caught there too: it saves the trace, prints `Stopped.` and
+exits with 130 instead of showing a traceback. The `EXIT_...` constants at the top are
+the only exit codes, and `--help` lists them. Also note that `cli.py` is the only file that chooses a provider, a model
 and tools; every layer below receives them.
 
 ### `demo.py` (32 lines)

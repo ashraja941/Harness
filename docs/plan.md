@@ -90,13 +90,16 @@ repo using `read`.
    3. A `Settings` model with every setting, its default, limits and description.
    4. Loading `~/.harness/settings.json`, with clear errors for bad values.
    5. Retries in the loop, with a `RetryWaiting` event, using the settings.
-   6. Exit codes by kind of error.
+   6. Exit codes: whether it worked, not why. `0` answered, `1` no answer, `2` used
+      wrongly (nothing sent), `130` Ctrl+C. Pi, Claude Code and Codex also keep them
+      coarse; scripts that need the reason will read `--json` output later.
    7. With milestone 3: a settings page that edits and saves the same file.
 
 **Status:** steps 1 to 6 work against the real API. In step 7, errors (7.1 and 7.2)
 and settings (7.3 and 7.4, with flags on top) are done. Retries (7.5) work in the loop,
-tested with the fake provider. Exit codes (7.6) are next. Saving settings waits for
-the settings page.
+tested with the fake provider, and exit codes (7.6) are done. Saving settings waits
+for the settings page. What is left of milestone 2 is checking "Done when" with a real
+run.
 
 #### Settings, in detail
 
@@ -268,3 +271,6 @@ subagents, MCP, skills, a sandbox, and running the backend as a server.
   application went through.
 - **Raw stream lines in traces,** as an option for checking how we use an API.
 - **`harness trace <file>`,** which prints a trace as a readable timeline.
+- **`--json`,** which prints every event as JSON Lines instead of text, so a script can
+  read why a run failed. Events are already JSON, so it costs little. Pi's JSON mode
+  does the same (`packages/coding-agent/docs/json.md`).

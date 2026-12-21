@@ -131,3 +131,32 @@ def test_a_crash_saves_a_trace_by_itself(
     # The frontend crashed on the first event, so that is all the trace has.
     [records] = saved_traces(tmp_path)
     assert [record.event for record in records] == [RunStarted()]
+
+
+def test_a_bad_settings_file_stops_the_command(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (home / ".harness").mkdir()
+    (home / ".harness" / "settings.json").write_text('{"max_turns": 0}')
+
+    assert main(["--demo"]) == 1
+    assert "max_turns: Input should be greater than or equal to 1, not 0" in (
+        capsys.readouterr().out
+    )
+
+
+def test_unknown_settings_are_shown_and_the_command_still_runs(
+    home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (home / ".harness").mkdir()
+    (home / ".harness" / "settings.json").write_text('{"colour": "blue"}')
+    (tmp_path / "README.md").write_text("# Project\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["--demo"]) == 0
+    assert capsys.readouterr().out.startswith(
+        f'{home / ".harness" / "settings.json"}: unknown setting "colour", ignored\n'
+    )

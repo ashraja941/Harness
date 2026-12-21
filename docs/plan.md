@@ -155,9 +155,6 @@ to defaults without saying so.
 
 **To decide**
 
-- Unknown keys in the file, such as a typo or a setting from a newer version: fail,
-  or warn and ignore? Tau ignores them, so an older version still starts. A warning
-  would catch typos without blocking.
 - Should there be a `harness settings` command before the settings page, to show
   where the file is and what each value is set to?
 
@@ -176,6 +173,9 @@ to defaults without saying so.
 - No retry once anything has been streamed. The run fails and the user decides.
 - Settings are JSON in `~/.harness/`, later also per project. The API key never goes
   there.
+- Unknown keys in the settings file, such as a typo or a setting from a newer version,
+  are ignored with a warning that names them. An older version still starts, and a
+  typo does not go unnoticed. Bad values still stop the command.
 
 **Done when:** it answers a question about this repo using `read`, and we can open the
 trace and explain every part of it.

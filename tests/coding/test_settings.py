@@ -1,8 +1,15 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
 from harness.agent.retry import RetryPolicy
-from harness.coding.settings import Settings
+from harness.coding.settings import (
+    Settings,
+    SettingsError,
+    load_settings,
+    user_settings_path,
+)
 
 
 def test_the_defaults_are_what_the_harness_used_before_settings() -> None:
@@ -46,3 +53,80 @@ def test_the_schema_describes_every_setting() -> None:
         for name, field in properties.items():
             assert field.get("description"), f"{name} has no description"
     assert retry_schema["properties"]["max_retries"]["maximum"] == 10
+
+
+def write(folder: Path, text: str) -> Path:
+    path = folder / "settings.json"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_a_missing_file_means_every_default(tmp_path: Path) -> None:
+    assert load_settings(tmp_path / "settings.json") == (Settings(), [])
+
+
+def test_the_file_changes_only_the_settings_it_names(tmp_path: Path) -> None:
+    path = write(tmp_path, '{"model": "gpt-6.3-astra", "retry": {"max_retries": 5}}')
+
+    settings, warnings = load_settings(path)
+
+    assert settings == Settings(model="gpt-6.3-astra", retry=RetryPolicy(max_retries=5))
+    assert warnings == []
+
+
+def test_unknown_settings_are_ignored_with_a_warning(tmp_path: Path) -> None:
+    path = write(
+        tmp_path, '{"modle": "x", "max_turns": 5, "retry": {"max_retires": 9}}'
+    )
+
+    settings, warnings = load_settings(path)
+
+    assert settings == Settings(max_turns=5)
+    assert warnings == [
+        f'{path}: unknown setting "modle", ignored',
+        f'{path}: unknown setting "retry.max_retires", ignored',
+    ]
+
+
+def test_a_bad_value_names_the_file_the_setting_and_the_value(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path, '{"retry": {"max_retries": 50}}')
+
+    with pytest.raises(SettingsError) as error:
+        load_settings(path)
+
+    assert str(error.value) == (
+        f"{path}:\n"
+        "  retry.max_retries: Input should be less than or equal to 10, not 50"
+    )
+
+
+def test_every_bad_value_is_listed(tmp_path: Path) -> None:
+    path = write(tmp_path, '{"max_turns": 0, "effort": "extreme"}')
+
+    with pytest.raises(SettingsError) as error:
+        load_settings(path)
+
+    lines = str(error.value).splitlines()
+    assert lines[0] == f"{path}:"
+    assert [line.split(":")[0].strip() for line in lines[1:]] == [
+        "effort",
+        "max_turns",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('{"model": ', "not valid JSON, at line 1 column 11"),
+        ("[]", "must hold a JSON object"),
+    ],
+)
+def test_a_broken_file_is_refused(tmp_path: Path, text: str, expected: str) -> None:
+    with pytest.raises(SettingsError, match=expected):
+        load_settings(write(tmp_path, text))
+
+
+def test_the_user_file_is_in_the_home_folder(home: Path) -> None:
+    assert user_settings_path() == home / ".harness" / "settings.json"

@@ -12,7 +12,7 @@ from pathlib import Path
 from harness.agent.agent import Agent
 from harness.ai.providers.openai import OpenAIProvider
 from harness.coding.read import create_read_tool
-from harness.coding.settings import Settings
+from harness.coding.settings import SettingsError, load_settings, user_settings_path
 from harness.demo import PROMPT, create_demo_provider
 from harness.frontends.print_events import print_events
 from harness.frontends.trace import TraceRecorder
@@ -23,7 +23,13 @@ SYSTEM = "You are a coding agent."
 def main(arguments: Sequence[str] | None = None) -> int:
     """Run the command and return its exit code: 0 if it worked, 1 if it did not."""
     _use_utf8_output()
-    settings = Settings()
+    try:
+        settings, warnings = load_settings(user_settings_path())
+    except SettingsError as error:
+        print(error)
+        return 1
+    for warning in warnings:
+        print(warning)
     parser = argparse.ArgumentParser(prog="harness", description="A coding agent.")
     parser.add_argument("prompt", nargs="?", help="what to ask the model")
     parser.add_argument(

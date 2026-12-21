@@ -7,6 +7,7 @@ from harness.agent.events import (
     MessageAdded,
     RequestFinished,
     RequestStarted,
+    RetryWaiting,
     RunFinished,
     RunStarted,
     ToolFinished,
@@ -104,3 +105,31 @@ async def test_reports_a_run_that_did_not_finish(
     assert "failed, 2 turns: Lost connection" in out
     # Below the events, the error in full, with what to do about it.
     assert out.endswith(f"\nError (network): Lost connection\n{error.hint}\n")
+
+
+async def test_shows_a_retry_between_two_requests(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    error = ErrorInfo(kind="rate_limit", message="Slow down", retryable=True)
+
+    await print_events(
+        stream(
+            TurnStarted(number=1),
+            RequestStarted(),
+            RequestFinished(error=error),
+            RetryWaiting(attempt=1, max_retries=2, wait_seconds=1.234),
+            RequestStarted(),
+            RequestFinished(usage=Usage(input_tokens=9, output_tokens=5)),
+            TurnFinished(number=1),
+        )
+    )
+
+    assert capsys.readouterr().out.splitlines() == [
+        "TurnStarted                     1",
+        "  RequestStarted",
+        "  RequestFinished               error: Slow down",
+        "  RetryWaiting                  retry 1 of 2, in 1.2s",
+        "  RequestStarted",
+        "  RequestFinished               9 tokens in, 5 out",
+        "TurnFinished                    1",
+    ]

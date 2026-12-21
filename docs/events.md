@@ -14,6 +14,10 @@ streaming ones come from `src/harness/ai/events.py`.
 A run takes as many turns as the model needs. The first turn in which it asks for no
 tools is the last one, and the text in that turn is the final answer.
 
+A turn usually has one request. When a request fails in a way that could work next
+time, the loop sends it again in the same turn, with `RetryWaiting` in between. See
+[A request that is retried](#a-request-that-is-retried).
+
 A conversation is a series of runs that share one history.
 
 ## A complete run
@@ -69,7 +73,7 @@ decides what to do with it:
 |---|---|
 | Reasoning, text and tool call writing events | Passes them on unchanged |
 | `ResponseFinished` | Sends `RequestFinished` with the usage, then `MessageAdded` |
-| `ResponseFailed` | Sends `RequestFinished` with the error |
+| `ResponseFailed` | Sends `RequestFinished` with the error. Then, if it can try again, `RetryWaiting` and a new request; if not, it ends the run |
 
 Both carry the provider's request id and how long it says it worked, when it sent them,
 and `RequestFinished` passes them on. They are the only details we keep from a reply's
@@ -93,6 +97,32 @@ RunStarted
 ├─ TurnFinished                      number=1
 RunFinished                          reason=failed, turns=1, the same error
 ```
+
+## A request that is retried
+
+The first request hits a rate limit before anything comes back, so the loop waits and
+sends the same request again. Each attempt is a request of its own, with its own
+`RequestStarted` and `RequestFinished`, inside the same turn. `RetryWaiting` comes
+between them and says how long the wait is.
+
+```text
+├─ TurnStarted                       number=1
+│  ├─ RequestStarted
+│  ├─ RequestFinished                error: rate_limit, retryable
+│  ├─ RetryWaiting                   attempt=1, max_retries=2, wait_seconds=1.2
+│  ├─ RequestStarted
+│  │  ├─ TextStarted
+│  │  │  ├─ TextDelta                "It describes a coding agent."
+│  │  ├─ TextFinished
+│  ├─ RequestFinished                usage
+│  ├─ MessageAdded                   AssistantMessage
+├─ TurnFinished                      number=1
+```
+
+A request is only sent again if the error is `retryable`, retries are left, and
+nothing of the reply was streamed yet. Once text or a tool call has reached the
+frontend, the run fails instead, and the user decides. When retries run out, the last
+`RequestFinished` is followed by `RunFinished` with reason `failed`, as above.
 
 ## Errors
 
@@ -119,6 +149,8 @@ also has a `hint`, saying what a person could do about it.
 3. **Deltas are only for display.** Complete content comes from the finished message.
 4. **Writing a tool call is not running it.** `ToolCallWriting...` is the model
    producing the request. `ToolStarted` is our code starting work.
+5. **Single moments have no pair.** Deltas, `MessageAdded` and `RetryWaiting` happen
+   at one point in time, so they need no `...Finished`.
 
 ## To add later
 

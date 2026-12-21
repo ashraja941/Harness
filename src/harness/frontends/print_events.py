@@ -7,6 +7,7 @@ from harness.agent.events import (
     AgentEvent,
     MessageAdded,
     RequestFinished,
+    RetryWaiting,
     RunFinished,
     ToolFinished,
     ToolStarted,
@@ -79,6 +80,11 @@ def _describe(event: AgentEvent) -> str:
             return f"error: {error.message}"
         case RequestFinished(usage=usage) if usage is not None:
             return f"{usage.input_tokens} tokens in, {usage.output_tokens} out"
+        case RetryWaiting():
+            return (
+                f"retry {event.attempt} of {event.max_retries}, "
+                f"in {event.wait_seconds:.1f}s"
+            )
         case ToolStarted():
             return _describe_call(event.call)
         case ToolFinished():

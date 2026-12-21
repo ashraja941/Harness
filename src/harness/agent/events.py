@@ -6,6 +6,9 @@ There are three levels, each inside the one before:
     Turn      one model reply, plus the tools it asked for
     Request   only the part where the model is responding
 
+A turn usually has one request, plus one more for each retry, with RetryWaiting
+between them.
+
 See docs/events.md for a complete run, event by event. Two rules always hold:
 
 - Every ...Started event is followed by its ...Finished event, even when something
@@ -87,6 +90,22 @@ class RequestFinished(DataModel):
     """How long the provider says it worked on the request, if it said."""
 
 
+class RetryWaiting(DataModel):
+    """The last request failed, and the agent will send it again after a wait.
+
+    It comes between that request's RequestFinished, which has the error, and the
+    next RequestStarted. It is a single moment, so it has no Finished event.
+    """
+
+    type: Literal["retry_waiting"] = "retry_waiting"
+    attempt: int
+    """Which retry this will be, counting from 1."""
+    max_retries: int
+    """How many retries are allowed for one request."""
+    wait_seconds: float
+    """How long the agent waits before sending the request again."""
+
+
 class MessageAdded(DataModel):
     """A complete message was added to the history."""
 
@@ -115,6 +134,7 @@ type AgentEvent = Annotated[
     | TurnFinished
     | RequestStarted
     | RequestFinished
+    | RetryWaiting
     | ReasoningStarted
     | ReasoningDelta
     | ReasoningFinished

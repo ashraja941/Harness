@@ -59,7 +59,8 @@ Tau, which this borrows the idea from, uses the same three layers.
 
 - **A run** is everything after one prompt, until the agent stops.
 - **A turn** is one model reply, plus the tools it asked for. A run has many turns.
-- **A request** is only the part where the model is responding. A turn has one request.
+- **A request** is only the part where the model is responding. A turn usually has
+  one request, and one more for each time a failed request is retried.
 
 `docs/events.md` shows a whole run, event by event. Read it next to this page.
 
@@ -204,10 +205,12 @@ separate jobs plus error handling, in this order:
 This turns "ask a model once" into "keep going until the job is done". It knows about
 tools in general but not about any particular tool, files, or screens.
 
-### `agent/events.py` (131 lines)
+### `agent/events.py` (148 lines)
 
 `AgentEvent`: everything a frontend can see. The run, turn and request events are
-added here; the streaming events from `ai` are included as they are.
+added here; the streaming events from `ai` are included as they are. `RetryWaiting`
+sits between a failed request and the next try, and says which retry it is and how
+long the wait is.
 
 **Pay attention to** the two rules in the docstring. Every `...Started` has a
 `...Finished`, even after a failure ("Finished" means it stopped, not that it worked).
@@ -280,14 +283,15 @@ not freeze the loop.
 
 Frontends receive events and nothing else. They never reach into the loop.
 
-### `frontends/print_events.py` (121 lines)
+### `frontends/print_events.py` (127 lines)
 
 Prints every event as an indented line. After a failed run, it prints the error in full
 with its hint.
 
 **Pay attention to** how indentation works: go in after any name ending in `Started`,
 come back out at one ending in `Finished`. It needs no list of events, only the pairing
-rule. And `_shorten`, which removes control characters, because text from a file or a
+rule. A single moment such as `RetryWaiting` matches neither, so it is printed at the
+level it happens without changing the indent. And `_shorten`, which removes control characters, because text from a file or a
 model could contain codes that change how your terminal behaves.
 
 ### `frontends/trace.py` (62 lines)
@@ -353,7 +357,8 @@ contracts between layers are in place and enforced by tests:
 - **Commands.** Going down is still a method call, `agent.run(prompt)`. There are no
   command objects yet, so there is no cancel. That comes with the interactive terminal
   in milestone 3.
-- **Settings.** The model, effort and turn limit are constants and flags in `cli.py`.
-  The settings plan in `docs/plan.md` is next.
-- **Retries.** Errors say whether a retry could help, but nothing retries yet.
+- **Settings.** `coding/settings.py` loads `~/.harness/settings.json`, and flags go on
+  top. Saving comes later, for the settings page.
+- **Retries.** Errors say whether a retry could help, and the `RetryPolicy` and the
+  `RetryWaiting` event exist, but the loop does not retry yet.
 - **The `coding` layer** has only `read`. The system prompt is one sentence in `cli.py`.

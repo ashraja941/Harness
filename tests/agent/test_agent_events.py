@@ -7,6 +7,7 @@ from harness.agent.events import (
     MessageAdded,
     RequestFinished,
     RequestStarted,
+    RetryWaiting,
     RunFinished,
     RunStarted,
     ToolFinished,
@@ -54,6 +55,11 @@ def test_events_survive_json_round_trip() -> None:
         ToolCallWritingStarted(id="call_1", name="read"),
         ToolCallWritingDelta(id="call_1", json_fragment='{"path": "README.md"}'),
         ToolCallWritingFinished(id="call_1"),
+        RequestFinished(
+            error=ErrorInfo(kind="rate_limit", message="Slow down", retryable=True)
+        ),
+        RetryWaiting(attempt=1, max_retries=2, wait_seconds=1.2),
+        RequestStarted(),
         RequestFinished(usage=Usage(input_tokens=9, output_tokens=5)),
         MessageAdded(
             message=AssistantMessage(provider="fake", model="fake", content=(call,))

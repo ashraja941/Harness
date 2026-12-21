@@ -58,3 +58,8 @@ Tests use the fake provider. They must not need a network or an API key.
 Tau is cloned at `D:/opensource/tau`, checked out at an old commit. Read its finished
 code with `git show main:<path>` and leave the checkout alone. Use it for ideas, not
 for copying.
+
+Pi, a minimal TypeScript coding agent, is cloned at `D:/opensource/pi-mono`, on its
+`main` branch. The coding agent is in `packages/coding-agent`, the loop in
+`packages/agent` and the providers in `packages/ai`. It is also for ideas, not for
+copying.

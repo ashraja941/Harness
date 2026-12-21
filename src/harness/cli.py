@@ -12,17 +12,18 @@ from pathlib import Path
 from harness.agent.agent import Agent
 from harness.ai.providers.openai import OpenAIProvider
 from harness.coding.read import create_read_tool
+from harness.coding.settings import Settings
 from harness.demo import PROMPT, create_demo_provider
 from harness.frontends.print_events import print_events
 from harness.frontends.trace import TraceRecorder
 
 SYSTEM = "You are a coding agent."
-DEFAULT_MODEL = "gpt-6-luna"
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
     """Run the command and return its exit code: 0 if it worked, 1 if it did not."""
     _use_utf8_output()
+    settings = Settings()
     parser = argparse.ArgumentParser(prog="harness", description="A coding agent.")
     parser.add_argument("prompt", nargs="?", help="what to ask the model")
     parser.add_argument(
@@ -32,12 +33,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--model",
-        default=DEFAULT_MODEL,
-        help=f"OpenAI model (default: {DEFAULT_MODEL})",
+        default=settings.model,
+        help=f"OpenAI model (default: {settings.model})",
     )
     parser.add_argument(
         "--effort",
         choices=["low", "medium", "high"],
+        default=settings.effort,
         help="how hard the model thinks (default: the model's own default)",
     )
     parser.add_argument(
@@ -54,6 +56,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             model="scripted",
             system=SYSTEM,
             tools=[create_read_tool(folder)],
+            max_turns=settings.max_turns,
         )
         return _run(agent, PROMPT, folder, trace=options.trace)
     if options.prompt is None:
@@ -70,6 +73,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         model=options.model,
         system=SYSTEM,
         tools=[create_read_tool(folder)],
+        max_turns=settings.max_turns,
         effort=options.effort,
     )
     return _run(agent, options.prompt, folder, trace=options.trace)

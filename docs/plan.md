@@ -93,7 +93,73 @@ repo using `read`.
    6. Exit codes by kind of error.
    7. With milestone 3: a settings page that edits and saves the same file.
 
-**Status:** steps 1 to 6 work against the real API. Step 7 is next.
+**Status:** steps 1 to 6 work against the real API. In step 7, errors (7.1 and 7.2)
+are done. Settings (7.3 and 7.4) are next, then retries.
+
+#### Settings, in detail
+
+**Goal:** one description of every setting, used by the file, the flags and a future
+settings page, so they can never disagree.
+
+**Where the code goes**
+
+- `coding/settings.py` holds the `Settings` model, loading and saving. `coding` is
+  where the application is put together, so it owns the user's choices.
+- The lower layers never read settings. They receive plain values: the loop gets a
+  `RetryPolicy` model from `agent`, the provider gets a model name and effort.
+- `cli.py` loads the settings, applies flags on top, and hands the values down. The
+  settings page in milestone 3 will call the same load and save functions.
+
+**The model**
+
+- A Pydantic model. Each field has a default, limits (such as `max_retries` from 0 to
+  10) and a `description`. The settings page can build its form from the model's JSON
+  schema: names, descriptions, limits and choices, with no second list to maintain.
+- First settings:
+  - `model`: `gpt-6-luna`
+  - `effort`: `low`, `medium`, `high`, or none for the model's own default
+  - `max_turns`: 50
+  - `retry.max_retries`: 2
+  - `retry.first_wait_seconds`: 1, doubled for each attempt, with some randomness
+  - `retry.longest_wait_seconds`: 30, also the most we accept from `retry-after`
+- Never the API key. It stays in the environment or `.env`, so the settings file is
+  safe to show, copy or share.
+
+**The file**
+
+- `~/.harness/settings.json`. Missing means all defaults; it is not created until
+  something is saved.
+- Only the settings you changed are written, so a new default reaches you unless you
+  chose otherwise.
+- Saving writes a temporary file and then renames it, so a crash cannot leave half a
+  file.
+- Later, `.harness/settings.json` in a project, for settings that belong to one repo.
+
+**Order, later wins:** defaults, user file, project file (later), flags. Environment
+variables only for the API key, for now.
+
+**Errors:** a bad file stops the command before any run, with a message that names
+the file, the setting, the value and what is allowed, such as
+`settings.json: retry.max_retries must be at most 10, not 50`. It never falls back
+to defaults without saying so.
+
+**Steps, one change each**
+
+1. `RetryPolicy` in `agent`, and the `Settings` model in `coding`, with tests that the
+   defaults match what `cli.py` uses today. `cli.py` uses it instead of its constants.
+2. Loading the user file, with errors that name the setting. Tests use a temporary
+   folder, never the real home folder.
+3. Flags on top of the file, so `--model` and `--effort` still win.
+4. Saving, so the settings page has something to call. Tested by saving, loading and
+   comparing.
+
+**To decide**
+
+- Unknown keys in the file, such as a typo or a setting from a newer version: fail,
+  or warn and ignore? Tau ignores them, so an older version still starts. A warning
+  would catch typos without blocking.
+- Should there be a `harness settings` command before the settings page, to show
+  where the file is and what each value is set to?
 
 **Decided:**
 

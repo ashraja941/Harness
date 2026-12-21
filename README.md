@@ -28,9 +28,13 @@ ai          messages, tool specs, provider events, model adapters
 
 ## Status
 
-It cannot talk to a real model yet. `uv run harness --demo` runs a scripted conversation
-and prints every event. [docs/plan.md](docs/plan.md) has the direction, the milestones
-and where we are.
+It answers one question at a time using OpenAI and a `read` tool:
+`uv run harness "What does README.md say?"`, with `OPENAI_API_KEY` in `.env`.
+`uv run harness --demo` runs a scripted conversation with no key. `--trace` saves every
+event to `traces/`, and a trace is saved by itself when a run fails.
+
+[docs/code-tour.md](docs/code-tour.md) explains every file.
+[docs/plan.md](docs/plan.md) has the direction, the milestones and where we are.
 
 ## Development
 

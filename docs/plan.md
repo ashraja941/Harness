@@ -22,7 +22,8 @@ context fills up.
 OpenAI, uses `read`, retries what can be retried, and saves a trace when asked or when
 something fails. `uv run harness --demo` does the same with a scripted model.
 
-**Next:** milestone 3, a conversation.
+**Now:** milestone 3, a conversation. The agent can be cancelled; next is the terminal
+frontend.
 
 Each milestone builds the basic version first and checks it against "Done when". Extras
 come after that, in their own small changes.
@@ -211,8 +212,23 @@ Talk to it, and let it explore but not change anything.
     for each one whether to read it, convert it, or explain why not. Also decide what to
     do with text in other encodings, such as UTF-16.
 
-**Decide:** What happens to half a reply after a cancel? How much does `read` return when
-the model does not say? Which types of file are worth supporting?
+**Decide:** How much does `read` return when the model does not say? Which types of file
+are worth supporting?
+
+**Decided:**
+
+- **Commands are methods.** The frontend reads `agent.run(...)` and calls
+  `agent.cancel()`, or `agent.send(Cancel())`. Nothing runs in the background. A command
+  queue waits until several frontends or a server need it.
+- **A cancel is a flag** that the loop waits on together with its work. Cancelling the
+  asyncio task could hit the frontend instead, and the closing events would be lost.
+- **A cancelled reply keeps only its text,** so the user can refer back to it. Half a
+  reasoning block or tool call cannot be sent back. Pi leaves the whole reply out; Tau
+  keeps it.
+- **Every tool call gets a result:** the real one, "Cancelled by the user." or "Not run:
+  cancelled by the user."
+- **A cancelled run ends with a user message,** `[The user stopped this run.]`, so the
+  model knows why the work stopped.
 
 **Done when:** we can ask several questions in a row about a repo we do not know, and
 stop it halfway without breaking anything.
@@ -285,6 +301,9 @@ subagents, MCP, skills, a sandbox, and running the backend as a server.
 - **When the reply's headers arrived,** on `RequestFinished`, to split the wait before
   the first event into connecting and queueing on one side and the model on the other.
   In the first real run, 1.2s of a 1.57s wait could not be explained.
+- **Steering and follow-ups:** talking to the agent while it works, without cancelling.
+  The loop would add the message after the current turn's tools, or when the run would
+  end.
 - **`--json`,** which prints every event as JSON Lines instead of text, so a script can
   read why a run failed. Events are already JSON, so it costs little. Pi's JSON mode
   does the same (`packages/coding-agent/docs/json.md`).

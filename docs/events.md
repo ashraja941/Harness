@@ -130,10 +130,26 @@ refer back to it. Reasoning and tool calls from the unfinished reply are dropped
 providers can refuse half of one. If there was no text yet, no `AssistantMessage` is
 added. The last message tells the model why the work stopped.
 
-A cancel during a retry wait ends the wait, and no new request follows. A cancel while
-tools run waits for that turn's tools, then ends the run. A cancel after the whole final
+A cancel during a retry wait ends the wait, and no new request follows. A cancel after the whole final
 answer has arrived changes nothing, and the run ends as `done`. A cancel when nothing is
 running is ignored.
+
+A cancel while tools run stops the one that is running and starts no more. Providers
+reject a history where a call has no result, so every call still gets one:
+
+```text
+│  ├─ ToolStarted                    call_1
+│  ├─ ToolFinished                   call_1, its real result
+│  ├─ MessageAdded                   ToolResultMessage: its real result
+│  ├─ ToolStarted                    call_2
+│  ├─ ToolFinished                   call_2, "Cancelled by the user."
+│  ├─ MessageAdded                   ToolResultMessage: the same
+│  ├─ MessageAdded                   call_3, "Not run: cancelled by the user."
+│  ├─ MessageAdded                   UserMessage: [The user stopped this run.]
+```
+
+We stop waiting for a tool, but only the tool can stop its own work. `read` uses a
+thread, which cannot be stopped, so it finishes unseen.
 
 ## A request that is retried
 
@@ -193,5 +209,4 @@ also has a `hint`, saying what a person could do about it.
 ## To add later
 
 - Live progress from a running tool, with the shell tool.
-- Stopping a running tool on a cancel, with a result for every call.
 - Events from outside the loop, such as compaction. Tau keeps these in its outer layer.

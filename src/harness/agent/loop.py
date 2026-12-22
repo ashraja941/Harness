@@ -187,10 +187,20 @@ async def _take_turn(
         yield RunFinished(reason="done", turns=turn)
         return
 
-    # 4. Run the tools, one at a time. The next turn sends their results.
+    # 4. Run the tools, one at a time. The next turn sends their results. After a
+    #    cancel no tool starts, but every call still gets a result, as above.
     for call in reply.tool_calls:
+        if cancel.is_set():
+            yield MessageAdded(
+                message=_error_result(call, "Not run: cancelled by the user.")
+            )
+            continue
         yield ToolStarted(call=call)
-        result = await _run_tool(call, tools)
+        result = None
+        if not cancel.is_set():  # The frontend may cancel while it shows ToolStarted.
+            result = await wait_unless_cancelled(_run_tool(call, tools), cancel)
+        if result is None:
+            result = _error_result(call, "Cancelled by the user.")
         yield ToolFinished(result=result)
         yield MessageAdded(message=result)
 

@@ -465,6 +465,7 @@ async def run_and_cancel(
     provider: Provider,
     when: Callable[[AgentEvent], bool],
     later: bool = False,
+    tools: Sequence[Tool] = TOOLS,
 ) -> list[AgentEvent]:
     """Cancel once an event matches: while it is handled, or `later`, when the loop is
     already waiting for something else."""
@@ -475,7 +476,7 @@ async def run_and_cancel(
             provider=provider,
             model="fake",
             system="Be helpful.",
-            tools=TOOLS,
+            tools=tools,
             history=(),
             prompt=PROMPT.content,
             retry=RetryPolicy(first_wait_seconds=60, longest_wait_seconds=60),
@@ -560,18 +561,66 @@ async def test_cancel_before_the_request_sends_nothing() -> None:
     assert events[-1] == RunFinished(reason="cancelled", turns=1)
 
 
-async def test_cancel_during_tools_stops_before_the_next_turn() -> None:
-    provider = FakeProvider([reply(call()), ANSWER])
+async def test_cancel_stops_the_running_tool_and_answers_every_call() -> None:
+    cleaned_up = False
+
+    async def hang(arguments: dict[str, JsonValue]) -> str:
+        nonlocal cleaned_up
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaned_up = True
+        return "never"
+
+    spec = ToolSpec(name="hang", description="", parameters={})
+    calls = (call(), call("hang", "call_2"), call("read", "call_3"))
+    provider = FakeProvider([reply(*calls), ANSWER])
 
     events = await run_and_cancel(
-        provider, lambda event: isinstance(event, ToolStarted)
+        provider,
+        lambda event: isinstance(event, ToolStarted) and event.call.name == "hang",
+        later=True,
+        tools=[*TOOLS, Tool(spec=spec, run=hang)],
     )
 
+    assert cleaned_up
     assert len(provider.requests) == 1
-    assert added(events)[-2:] == [
+    assert added(events) == [
+        PROMPT,
+        reply(*calls),
         ToolResultMessage(tool_call_id="call_1", content="contents of README.md"),
+        ToolResultMessage(
+            tool_call_id="call_2", content="Cancelled by the user.", is_error=True
+        ),
+        ToolResultMessage(
+            tool_call_id="call_3",
+            content="Not run: cancelled by the user.",
+            is_error=True,
+        ),
         UserMessage(content=CANCEL_NOTE),
     ]
+    started = [event.call.id for event in events if isinstance(event, ToolStarted)]
+    assert started == ["call_1", "call_2"]
+    assert events[-1] == RunFinished(reason="cancelled", turns=1)
+
+
+async def test_a_tool_never_begins_if_the_cancel_came_first() -> None:
+    ran = False
+
+    async def change(arguments: dict[str, JsonValue]) -> str:
+        nonlocal ran
+        ran = True
+        return "changed"
+
+    spec = ToolSpec(name="change", description="", parameters={})
+
+    events = await run_and_cancel(
+        FakeProvider([reply(call("change"))]),
+        lambda event: isinstance(event, ToolStarted),
+        tools=[Tool(spec=spec, run=change)],
+    )
+
+    assert not ran
     assert events[-1] == RunFinished(reason="cancelled", turns=1)
 
 

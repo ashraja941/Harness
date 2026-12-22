@@ -59,6 +59,8 @@ class OpenAIProvider:
     `transport` lets tests answer requests themselves instead of using the network.
     """
 
+    name = PROVIDER_NAME
+
     def __init__(
         self,
         api_key: str,

@@ -68,8 +68,8 @@ Fill this in as each adapter is built. Check the docs again at that point.
 - [ ] Compaction rewrites history and loses the cache. When to do it, and what to keep?
 
 ### Stopping halfway
-- [ ] Keep the part of a reply that arrived before a cancel or failure, as Tau does, so
-      that "continue" works. Needed when we add cancelling.
+- [x] Keep the text of a reply that the user cancelled.
+- [ ] Do the same when a reply fails halfway, as Tau does, so that "continue" works.
 
 ### Trust
 - [ ] `AGENTS.md` and other project files may contain instructions from strangers.

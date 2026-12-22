@@ -38,6 +38,8 @@ class FakeProvider:
     would have seen.
     """
 
+    name = "fake"
+
     def __init__(
         self,
         responses: Iterable[AssistantMessage | ResponseOutcome],

@@ -28,9 +28,12 @@ class ModelRequest(DataModel):
 class Provider(Protocol):
     """Sends a request to a model and streams back its response.
 
-    Any class with a matching `stream` method counts; it does not need to inherit
+    Any class with a matching `name` and `stream` counts; it does not need to inherit
     from this one.
     """
+
+    name: str
+    """Such as "openai". Goes in the `provider` field of each message it writes."""
 
     def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
         """Stream one response, ending with ResponseFinished or ResponseFailed.

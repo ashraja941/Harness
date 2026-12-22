@@ -25,6 +25,7 @@ from harness.agent.tools import Tool, ToolError
 from harness.ai.errors import ErrorInfo
 from harness.ai.events import (
     ProviderEvent,
+    ReasoningDelta,
     ResponseFailed,
     ResponseFinished,
     TextDelta,
@@ -275,6 +276,8 @@ async def test_failed_request_stops_the_run() -> None:
 class BrokenProvider:
     """Starts writing text and a tool call, then breaks in the chosen way."""
 
+    name = "fake"
+
     def __init__(self, ending: Exception | ResponseFailed | None) -> None:
         self.ending = ending
 
@@ -444,6 +447,8 @@ async def test_each_request_gets_its_own_retries() -> None:
 class StallingProvider:
     """Starts a reply, then waits forever, like a model that hangs."""
 
+    name = "fake"
+
     def __init__(self) -> None:
         self.closed = False
 
@@ -496,13 +501,40 @@ async def test_cancel_stops_a_reply_and_closes_everything(later: bool) -> None:
 
     assert provider.closed
     note = UserMessage(content=CANCEL_NOTE)
-    assert events[-5:-2] == [
+    seen = reply(TextBlock(text="It desc"))
+    assert events[-6:-2] == [
         TextFinished(),
         RequestFinished(cancelled=True),
+        MessageAdded(message=seen),
         MessageAdded(message=note),
     ]
     assert events[-1] == RunFinished(reason="cancelled", turns=1)
-    assert added(events) == [PROMPT, note]
+    assert added(events) == [PROMPT, seen, note]
+
+
+async def test_cancel_keeps_the_text_but_not_reasoning_or_tool_calls() -> None:
+    first, second = TextBlock(text="Let me look."), TextBlock(text="Reading it.")
+    answer = reply(ReasoningBlock(text="Hmm."), first, second, call())
+
+    events = await run_and_cancel(
+        FakeProvider([answer]), lambda event: isinstance(event, ToolCallWritingStarted)
+    )
+
+    assert added(events) == [
+        PROMPT,
+        reply(first, second),
+        UserMessage(content=CANCEL_NOTE),
+    ]
+
+
+async def test_cancel_before_any_text_adds_only_the_note() -> None:
+    answer = reply(ReasoningBlock(text="Hmm."), TextBlock(text="It is."))
+
+    events = await run_and_cancel(
+        FakeProvider([answer]), lambda event: isinstance(event, ReasoningDelta)
+    )
+
+    assert added(events) == [PROMPT, UserMessage(content=CANCEL_NOTE)]
 
 
 async def test_cancel_stops_a_retry_wait() -> None:

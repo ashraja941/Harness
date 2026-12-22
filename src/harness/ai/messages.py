@@ -66,7 +66,10 @@ class UserMessage(DataModel):
 
 
 class AssistantMessage(DataModel):
-    """One complete model response, with its blocks in the order they were written."""
+    """One model response, with its blocks in the order they were written.
+
+    It is complete, unless the user cancelled it. Then it is only the text they saw.
+    """
 
     role: Literal["assistant"] = "assistant"
     provider: str

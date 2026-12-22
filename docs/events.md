@@ -119,13 +119,16 @@ RunStarted
 │  │  │  ├─ TextDelta                "I'll rename load to read_a"
 │  │  ├─ TextFinished
 │  ├─ RequestFinished                cancelled
+│  ├─ MessageAdded                   AssistantMessage: the text so far
 │  ├─ MessageAdded                   UserMessage: [The user stopped this run.]
 ├─ TurnFinished                      number=1
 RunFinished                          reason=cancelled, turns=1
 ```
 
-The unfinished reply is not added to the history yet; see "To add later". The last
-message tells the model why the work stopped.
+The text the user saw is kept, even if it stops halfway through a word, so they can
+refer back to it. Reasoning and tool calls from the unfinished reply are dropped, because
+providers can refuse half of one. If there was no text yet, no `AssistantMessage` is
+added. The last message tells the model why the work stopped.
 
 A cancel during a retry wait ends the wait, and no new request follows. A cancel while
 tools run waits for that turn's tools, then ends the run. A cancel after the whole final
@@ -180,7 +183,8 @@ also has a `hint`, saying what a person could do about it.
    event, even after a failure. "Finished" means it stopped, not that it worked.
 2. **`MessageAdded` is the history.** Collect them all and you have exactly the messages
    the next request will send.
-3. **Deltas are only for display.** Complete content comes from the finished message.
+3. **Deltas are only for display.** The content comes from `MessageAdded`, even after a
+   cancel.
 4. **Writing a tool call is not running it.** `ToolCallWriting...` is the model
    producing the request. `ToolStarted` is our code starting work.
 5. **Single moments have no pair.** Deltas, `MessageAdded` and `RetryWaiting` happen
@@ -189,7 +193,5 @@ also has a `hint`, saying what a person could do about it.
 ## To add later
 
 - Live progress from a running tool, with the shell tool.
-- Keeping the text of a cancelled reply, so the user can refer back to what they saw.
-  Its reasoning and tool calls are dropped, because providers can refuse them.
 - Stopping a running tool on a cancel, with a result for every call.
 - Events from outside the loop, such as compaction. Tau keeps these in its outer layer.

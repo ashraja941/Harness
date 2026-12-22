@@ -38,9 +38,18 @@ from harness.ai.events import (
     ProviderEvent,
     ResponseFailed,
     ResponseOutcome,
+    TextDelta,
+    TextStarted,
     create_ending,
 )
-from harness.ai.messages import Message, ToolCallBlock, ToolResultMessage, UserMessage
+from harness.ai.messages import (
+    AssistantMessage,
+    Message,
+    TextBlock,
+    ToolCallBlock,
+    ToolResultMessage,
+    UserMessage,
+)
 from harness.ai.provider import Effort, ModelRequest, Provider
 
 logger = logging.getLogger(__name__)
@@ -131,13 +140,27 @@ async def _take_turn(
     # 1. Ask the model what to do, passing its events on as they arrive. A failed
     #    request may be sent again in here, so a failure is the last one.
     response: ResponseOutcome | None = None
+    seen_texts: list[str] = []  # One for each block of text, in case of a cancel.
     async for event in _ask_model(provider, request, retry, sleep, cancel):
         if isinstance(event, ResponseOutcome):
             response = event
-        else:
-            yield event
+            continue
+        if isinstance(event, TextStarted):
+            seen_texts.append("")
+        elif isinstance(event, TextDelta) and seen_texts:
+            seen_texts[-1] += event.text
+        yield event
 
+    # No response means the user cancelled. Keep the text they saw, so they can refer
+    # to it. Reasoning and tool calls are dropped: half of one cannot be sent back.
     if response is None:
+        blocks = tuple(TextBlock(text=text) for text in seen_texts if text)
+        if blocks:
+            yield MessageAdded(
+                message=AssistantMessage(
+                    provider=provider.name, model=request.model, content=blocks
+                )
+            )
         yield MessageAdded(message=UserMessage(content=CANCEL_NOTE))
         yield RunFinished(reason="cancelled", turns=turn)
         return

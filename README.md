@@ -35,7 +35,6 @@ event to `traces/`, and a trace is saved by itself when a run fails. It exits wi
 when the model gave a final answer, 1 when it did not, 2 when it was used wrongly and
 130 after Ctrl+C; `uv run harness --help` lists them.
 
-[docs/code-tour.md](docs/code-tour.md) explains every file.
 [docs/plan.md](docs/plan.md) has the direction, the milestones and where we are.
 
 ## Development

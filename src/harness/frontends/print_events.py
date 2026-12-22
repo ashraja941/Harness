@@ -78,6 +78,8 @@ def _describe(event: AgentEvent) -> str:
             return event.json_fragment
         case RequestFinished(error=ErrorInfo() as error):
             return f"error: {error.message}"
+        case RequestFinished(cancelled=True):
+            return "cancelled"
         case RequestFinished(usage=usage) if usage is not None:
             return f"{usage.input_tokens} tokens in, {usage.output_tokens} out"
         case RetryWaiting():

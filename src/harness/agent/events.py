@@ -84,7 +84,10 @@ class RequestFinished(DataModel):
     usage: Usage | None = None
     """Tokens used, if the provider reported them."""
     error: ErrorInfo | None = None
-    """What went wrong, or None if the response arrived."""
+    """What went wrong, or None if the response arrived or was cancelled."""
+    cancelled: bool = False
+    """True if a frontend sent Cancel before the response was complete. That is not an
+    error, and the tokens used are unknown because the provider never got to say."""
     request_id: str | None = None
     """The provider's id for this request, if it sent one."""
     processing_seconds: float | None = None

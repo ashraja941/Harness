@@ -104,6 +104,30 @@ RunStarted
 RunFinished                          reason=failed, turns=1, the same error
 ```
 
+## A run that is cancelled
+
+Not built yet: the types exist, and this is the order the loop will follow. The user
+cancels while the model is writing text. As after a failure, everything closes from the
+inside out, but `RequestFinished` says `cancelled` and has no error or usage.
+
+```text
+RunStarted
+├─ MessageAdded                      UserMessage
+├─ TurnStarted                       number=1
+│  ├─ RequestStarted
+│  │  ├─ TextStarted
+│  │  │  ├─ TextDelta                "I'll rename load to read_a"
+│  │  ├─ TextFinished
+│  ├─ RequestFinished                cancelled
+│  ├─ MessageAdded                   AssistantMessage: the text so far
+│  ├─ MessageAdded                   UserMessage: [The user stopped this run.]
+├─ TurnFinished                      number=1
+RunFinished                          reason=cancelled, turns=1
+```
+
+The text the user saw is kept, so they can refer back to it. Reasoning and tool calls
+from the unfinished reply are dropped, because providers can refuse them.
+
 ## A request that is retried
 
 The first request hits a rate limit before anything comes back, so the loop waits and

@@ -133,3 +133,21 @@ async def test_shows_a_retry_between_two_requests(
         "  RequestFinished               9 tokens in, 5 out",
         "TurnFinished                    1",
     ]
+
+
+async def test_a_cancelled_run_is_not_shown_as_an_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    succeeded = await print_events(
+        stream(
+            RequestStarted(),
+            RequestFinished(cancelled=True),
+            RunFinished(reason="cancelled", turns=1),
+        )
+    )
+
+    assert not succeeded
+    output = capsys.readouterr().out
+    assert "RequestFinished                 cancelled" in output
+    assert "cancelled, 1 turn" in output
+    assert "Error" not in output

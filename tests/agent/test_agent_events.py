@@ -60,6 +60,8 @@ def test_events_survive_json_round_trip() -> None:
         ),
         RetryWaiting(attempt=1, max_retries=2, wait_seconds=1.2),
         RequestStarted(),
+        RequestFinished(cancelled=True),
+        RequestStarted(),
         RequestFinished(usage=Usage(input_tokens=9, output_tokens=5)),
         MessageAdded(
             message=AssistantMessage(provider="fake", model="fake", content=(call,))

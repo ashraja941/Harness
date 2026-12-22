@@ -2,7 +2,9 @@ import pytest
 from pydantic import JsonValue
 
 from harness.agent.agent import Agent
-from harness.agent.events import MessageAdded, RunFinished, RunStarted
+from harness.agent.commands import Cancel
+from harness.agent.events import MessageAdded, RunFinished, RunStarted, TurnStarted
+from harness.agent.loop import CANCEL_NOTE
 from harness.agent.tools import Tool
 from harness.ai.errors import ErrorInfo
 from harness.ai.events import ResponseFailed
@@ -115,3 +117,32 @@ async def test_can_run_again_after_a_failure() -> None:
         UserMessage(content="second"),
         answer("Back."),
     )
+
+
+async def test_a_cancelled_run_is_remembered_and_the_next_one_works() -> None:
+    provider = FakeProvider([answer("Back.")])
+    agent = create_agent(provider)
+
+    events = []
+    async for event in agent.run("first"):
+        events.append(event)
+        if isinstance(event, TurnStarted):
+            agent.send(Cancel())
+    await finish(agent, "second")
+
+    assert events[-1] == RunFinished(reason="cancelled", turns=1)
+    assert agent.history == (
+        UserMessage(content="first"),
+        UserMessage(content=CANCEL_NOTE),
+        UserMessage(content="second"),
+        answer("Back."),
+    )
+
+
+async def test_cancel_when_nothing_is_running_is_ignored() -> None:
+    agent = create_agent(FakeProvider([answer("One.")]))
+
+    agent.cancel()
+    await finish(agent, "first")
+
+    assert agent.history == (UserMessage(content="first"), answer("One."))

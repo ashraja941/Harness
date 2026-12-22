@@ -1,7 +1,9 @@
 """The agent: remembers the conversation and starts runs."""
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 
+from harness.agent.commands import Cancel
 from harness.agent.events import AgentEvent, MessageAdded
 from harness.agent.loop import run_loop
 from harness.agent.retry import DEFAULT_RETRY, RetryPolicy
@@ -40,6 +42,7 @@ class Agent:
         self._max_output_tokens = max_output_tokens
         self._retry = retry
         self._running = False
+        self._cancel = asyncio.Event()
 
     @property
     def history(self) -> tuple[Message, ...]:
@@ -55,6 +58,7 @@ class Agent:
             raise RuntimeError("The agent is already working on a prompt")
 
         self._running = True
+        self._cancel = asyncio.Event()  # A new flag, so an old cancel cannot stop it.
         try:
             async for event in run_loop(
                 provider=self._provider,
@@ -67,6 +71,7 @@ class Agent:
                 effort=self._effort,
                 max_output_tokens=self._max_output_tokens,
                 retry=self._retry,
+                cancel=self._cancel,
             ):
                 # Before passing it on, so the history is never behind the frontend.
                 if isinstance(event, MessageAdded):
@@ -74,3 +79,19 @@ class Agent:
                 yield event
         finally:
             self._running = False
+
+    def cancel(self) -> None:
+        """Stop the run that is going, if there is one.
+
+        This returns at once. Keep reading the events: the run still closes everything
+        it started, and ends with the reason `cancelled`.
+        """
+        if self._running:
+            self._cancel.set()
+
+    def send(self, command: Cancel) -> None:
+        """Carry out a command that arrived as data.
+
+        Prompt is not accepted here, because `run` has to hand back its events.
+        """
+        self.cancel()

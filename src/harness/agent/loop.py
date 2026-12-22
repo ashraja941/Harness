@@ -9,6 +9,7 @@ import logging
 import random
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 
+from harness.agent.cancel import until_cancelled, wait_unless_cancelled
 from harness.agent.events import (
     AgentEvent,
     MessageAdded,
@@ -47,6 +48,9 @@ logger = logging.getLogger(__name__)
 type Sleep = Callable[[float], Awaitable[None]]
 """Waits a number of seconds. Tests pass one that returns at once."""
 
+CANCEL_NOTE = "[The user stopped this run.]"
+"""Ends a cancelled run in the history, so the model knows why the work stopped."""
+
 
 async def run_loop(
     *,
@@ -61,15 +65,18 @@ async def run_loop(
     max_output_tokens: int | None = None,
     retry: RetryPolicy = DEFAULT_RETRY,
     sleep: Sleep = asyncio.sleep,
+    cancel: asyncio.Event | None = None,
 ) -> AsyncIterator[AgentEvent]:
     """Do one run: everything that happens after one prompt.
 
     `history` is not changed. Each new message is reported with MessageAdded, and the
-    caller adds it to the history it owns.
+    caller adds it to the history it owns. Setting `cancel` stops the run early.
     """
     if max_turns < 1:
         raise ValueError("max_turns must be at least 1")
 
+    if cancel is None:
+        cancel = asyncio.Event()
     tools_by_name = {tool.spec.name: tool for tool in tools}
     messages = list(history)
 
@@ -90,7 +97,7 @@ async def run_loop(
         )
         stop: RunFinished | None = None
         async for event in _take_turn(
-            turn, provider, request, tools_by_name, retry, sleep
+            turn, provider, request, tools_by_name, retry, sleep, cancel
         ):
             if isinstance(event, RunFinished):
                 stop = event
@@ -114,6 +121,7 @@ async def _take_turn(
     tools: Mapping[str, Tool],
     retry: RetryPolicy,
     sleep: Sleep,
+    cancel: asyncio.Event,
 ) -> AsyncIterator[AgentEvent]:
     """Do one turn: ask the model, then run the tools it asked for.
 
@@ -123,12 +131,16 @@ async def _take_turn(
     # 1. Ask the model what to do, passing its events on as they arrive. A failed
     #    request may be sent again in here, so a failure is the last one.
     response: ResponseOutcome | None = None
-    async for event in _ask_model(provider, request, retry, sleep):
+    async for event in _ask_model(provider, request, retry, sleep, cancel):
         if isinstance(event, ResponseOutcome):
             response = event
         else:
             yield event
-    assert response is not None, "_ask_model always ends with a response"
+
+    if response is None:
+        yield MessageAdded(message=UserMessage(content=CANCEL_NOTE))
+        yield RunFinished(reason="cancelled", turns=turn)
+        return
 
     if isinstance(response, ResponseFailed):
         yield RunFinished(reason="failed", turns=turn, error=response.error)
@@ -159,27 +171,40 @@ async def _take_turn(
         yield ToolFinished(result=result)
         yield MessageAdded(message=result)
 
+    # 5. Stop here if the user cancelled while the tools ran.
+    if cancel.is_set():
+        yield MessageAdded(message=UserMessage(content=CANCEL_NOTE))
+        yield RunFinished(reason="cancelled", turns=turn)
+
 
 async def _ask_model(
-    provider: Provider, request: ModelRequest, retry: RetryPolicy, sleep: Sleep
+    provider: Provider,
+    request: ModelRequest,
+    retry: RetryPolicy,
+    sleep: Sleep,
+    cancel: asyncio.Event,
 ) -> AsyncIterator[AgentEvent | ResponseOutcome]:
     """Send the request until it works, or until trying again is no use.
 
     Each attempt is a request of its own, from RequestStarted to RequestFinished.
-    The last item is the outcome of the last attempt, for the caller to act on.
+    The last item is the outcome of the last attempt, for the caller to act on. There
+    is no outcome if the user cancelled first.
     """
     retries = 0
     while True:
         yield RequestStarted()
         response: ResponseOutcome | None = None
         streamed = False
-        async for event in _stream_safely(provider, request):
+        async for event in _stream_safely(provider, request, cancel):
             if isinstance(event, ResponseOutcome):
                 response = event
             else:
                 streamed = True
                 yield event
-        assert response is not None, "_stream_safely always ends with a response"
+
+        if response is None:
+            yield RequestFinished(cancelled=True)
+            return
 
         if not isinstance(response, ResponseFailed):
             yield RequestFinished(
@@ -208,7 +233,9 @@ async def _ask_model(
         yield RetryWaiting(
             attempt=retries, max_retries=retry.max_retries, wait_seconds=wait
         )
-        await sleep(wait)
+        await wait_unless_cancelled(sleep(wait), cancel)
+        if cancel.is_set():
+            return
 
 
 async def _run_tool(
@@ -238,17 +265,17 @@ def _error_result(call: ToolCallBlock, explanation: str) -> ToolResultMessage:
 
 
 async def _stream_safely(
-    provider: Provider, request: ModelRequest
+    provider: Provider, request: ModelRequest, cancel: asyncio.Event
 ) -> AsyncIterator[ProviderEvent]:
     """Stream a response, making up for a provider that breaks its promises.
 
     Whatever the provider does, everything it started is finished, and the last event
-    is a ResponseFinished or ResponseFailed.
+    is a ResponseFinished or ResponseFailed. Only a cancel ends it without one.
     """
     response: ResponseOutcome | None = None
     unsent_endings: list[BlockFinished] = []
     try:
-        async for event in provider.stream(request):
+        async for event in until_cancelled(provider.stream(request), cancel):
             if isinstance(event, ResponseOutcome):
                 response = event
                 continue
@@ -270,6 +297,8 @@ async def _stream_safely(
 
     for ending in reversed(unsent_endings):
         yield ending
+    if response is None and cancel.is_set():
+        return
     yield response or ResponseFailed(
         error=ErrorInfo(
             kind="broken_stream",

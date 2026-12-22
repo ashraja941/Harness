@@ -106,9 +106,9 @@ RunFinished                          reason=failed, turns=1, the same error
 
 ## A run that is cancelled
 
-Not built yet: the types exist, and this is the order the loop will follow. The user
-cancels while the model is writing text. As after a failure, everything closes from the
-inside out, but `RequestFinished` says `cancelled` and has no error or usage.
+The frontend calls `agent.cancel()`, or `agent.send(Cancel())`, while the model is
+writing text, and keeps reading the events. As after a failure, everything closes from
+the inside out, but `RequestFinished` says `cancelled` and has no error or usage.
 
 ```text
 RunStarted
@@ -119,14 +119,18 @@ RunStarted
 │  │  │  ├─ TextDelta                "I'll rename load to read_a"
 │  │  ├─ TextFinished
 │  ├─ RequestFinished                cancelled
-│  ├─ MessageAdded                   AssistantMessage: the text so far
 │  ├─ MessageAdded                   UserMessage: [The user stopped this run.]
 ├─ TurnFinished                      number=1
 RunFinished                          reason=cancelled, turns=1
 ```
 
-The text the user saw is kept, so they can refer back to it. Reasoning and tool calls
-from the unfinished reply are dropped, because providers can refuse them.
+The unfinished reply is not added to the history yet; see "To add later". The last
+message tells the model why the work stopped.
+
+A cancel during a retry wait ends the wait, and no new request follows. A cancel while
+tools run waits for that turn's tools, then ends the run. A cancel after the whole final
+answer has arrived changes nothing, and the run ends as `done`. A cancel when nothing is
+running is ignored.
 
 ## A request that is retried
 
@@ -185,6 +189,7 @@ also has a `hint`, saying what a person could do about it.
 ## To add later
 
 - Live progress from a running tool, with the shell tool.
-- What a cancel does halfway through a reply or a tool. The `Cancel` command and the
-  `cancelled` reason exist, but nothing acts on them yet.
+- Keeping the text of a cancelled reply, so the user can refer back to what they saw.
+  Its reasoning and tool calls are dropped, because providers can refuse them.
+- Stopping a running tool on a cancel, with a result for every call.
 - Events from outside the loop, such as compaction. Tau keeps these in its outer layer.

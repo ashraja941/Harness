@@ -1,4 +1,5 @@
-from collections.abc import AsyncIterator, Sequence
+import asyncio
+from collections.abc import AsyncIterator, Callable, Sequence
 
 import pytest
 from pydantic import JsonValue
@@ -13,7 +14,7 @@ from harness.agent.events import (
     ToolFinished,
     ToolStarted,
 )
-from harness.agent.loop import run_loop
+from harness.agent.loop import CANCEL_NOTE, run_loop
 from harness.agent.retry import (
     DEFAULT_RETRY,
     LARGEST_JITTER,
@@ -27,6 +28,7 @@ from harness.ai.events import (
     ResponseFailed,
     ResponseFinished,
     TextDelta,
+    TextFinished,
     TextStarted,
     ToolCallWritingStarted,
     Usage,
@@ -437,3 +439,114 @@ async def test_each_request_gets_its_own_retries() -> None:
 
     assert [waiting.attempt for waiting in waits(events)] == [1, 1]
     assert events[-1] == RunFinished(reason="done", turns=2)
+
+
+class StallingProvider:
+    """Starts a reply, then waits forever, like a model that hangs."""
+
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
+        try:
+            yield TextStarted()
+            yield TextDelta(text="It desc")
+            await asyncio.Event().wait()
+        finally:
+            self.closed = True
+
+
+async def run_and_cancel(
+    provider: Provider,
+    when: Callable[[AgentEvent], bool],
+    later: bool = False,
+) -> list[AgentEvent]:
+    """Cancel once an event matches: while it is handled, or `later`, when the loop is
+    already waiting for something else."""
+    cancel = asyncio.Event()
+    events: list[AgentEvent] = []
+    async with asyncio.timeout(5):
+        async for event in run_loop(
+            provider=provider,
+            model="fake",
+            system="Be helpful.",
+            tools=TOOLS,
+            history=(),
+            prompt=PROMPT.content,
+            retry=RetryPolicy(first_wait_seconds=60, longest_wait_seconds=60),
+            cancel=cancel,
+        ):
+            events.append(event)
+            if when(event):
+                if later:
+                    asyncio.get_running_loop().call_later(0.01, cancel.set)
+                else:
+                    cancel.set()
+    assert_everything_is_closed(events)
+    return events
+
+
+@pytest.mark.parametrize("later", [False, True])
+async def test_cancel_stops_a_reply_and_closes_everything(later: bool) -> None:
+    provider = StallingProvider()
+
+    events = await run_and_cancel(
+        provider, lambda event: isinstance(event, TextDelta), later
+    )
+
+    assert provider.closed
+    note = UserMessage(content=CANCEL_NOTE)
+    assert events[-5:-2] == [
+        TextFinished(),
+        RequestFinished(cancelled=True),
+        MessageAdded(message=note),
+    ]
+    assert events[-1] == RunFinished(reason="cancelled", turns=1)
+    assert added(events) == [PROMPT, note]
+
+
+async def test_cancel_stops_a_retry_wait() -> None:
+    provider = FakeProvider([ResponseFailed(error=LOST), ANSWER])
+
+    events = await run_and_cancel(
+        provider, lambda event: isinstance(event, RetryWaiting), later=True
+    )
+
+    assert len(provider.requests) == 1
+    assert RequestFinished(error=LOST) in events
+    assert events[-1] == RunFinished(reason="cancelled", turns=1)
+
+
+async def test_cancel_before_the_request_sends_nothing() -> None:
+    provider = FakeProvider([ANSWER])
+
+    events = await run_and_cancel(
+        provider, lambda event: isinstance(event, RequestStarted)
+    )
+
+    assert provider.requests == []
+    assert events[-1] == RunFinished(reason="cancelled", turns=1)
+
+
+async def test_cancel_during_tools_stops_before_the_next_turn() -> None:
+    provider = FakeProvider([reply(call()), ANSWER])
+
+    events = await run_and_cancel(
+        provider, lambda event: isinstance(event, ToolStarted)
+    )
+
+    assert len(provider.requests) == 1
+    assert added(events)[-2:] == [
+        ToolResultMessage(tool_call_id="call_1", content="contents of README.md"),
+        UserMessage(content=CANCEL_NOTE),
+    ]
+    assert events[-1] == RunFinished(reason="cancelled", turns=1)
+
+
+async def test_cancel_after_the_whole_answer_changes_nothing() -> None:
+    events = await run_and_cancel(
+        FakeProvider([ANSWER]), lambda event: isinstance(event, RequestFinished)
+    )
+
+    assert added(events) == [PROMPT, ANSWER]
+    assert events[-1] == RunFinished(reason="done", turns=1)

@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import gc
 import io
 import os
 import sys
@@ -33,7 +34,7 @@ EXIT_INTERRUPTED = 130  # 128 + SIGINT, what shells report after Ctrl+C
 
 EXIT_CODES_HELP = f"""\
 exit codes:
-  {EXIT_OK}    the model gave a final answer
+  {EXIT_OK}    the model gave a final answer, or you left the conversation
   {EXIT_NO_ANSWER}    no final answer: it failed, was cut off or hit the turn limit
   {EXIT_USAGE}    used wrongly, nothing was sent: bad flags or settings, or no API key
   {EXIT_INTERRUPTED}  stopped with Ctrl+C"""
@@ -55,7 +56,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
         epilog=EXIT_CODES_HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("prompt", nargs="?", help="what to ask the model")
+    parser.add_argument(
+        "prompt",
+        nargs="?",
+        help="ask one question and print every event; without it, a conversation opens",
+    )
     parser.add_argument(
         "--demo",
         action="store_true",
@@ -97,7 +102,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             retry=settings.retry,
         )
         return _run(agent, PROMPT, folder, trace=options.trace)
-    if options.prompt is None:
+    if options.prompt is None and not _in_terminal():
         parser.print_help()
         return EXIT_OK
 
@@ -115,7 +120,37 @@ def main(arguments: Sequence[str] | None = None) -> int:
         effort=settings.effort,
         retry=settings.retry,
     )
+    if options.prompt is None:
+        return _converse(agent, folder, warnings, trace=options.trace)
     return _run(agent, options.prompt, folder, trace=options.trace)
+
+
+def _converse(
+    agent: Agent, folder: Path, warnings: Sequence[str], *, trace: bool
+) -> int:
+    """Open the full-screen app until the user leaves, and save a trace if needed.
+
+    One trace covers the whole conversation. It is saved for the same reasons as after
+    a single prompt.
+    """
+    # Loading Textual takes a quarter of a second, so only do it when it is needed.
+    from harness.frontends.terminal import TerminalApp
+
+    # Python stops everything now and then to look for garbage among all objects. What
+    # is loaded by now stays until the end, so leave it out: it makes the stops shorter.
+    gc.freeze()
+
+    recorder = TraceRecorder()
+    app = TerminalApp(agent, recorder, user_settings_path(), greeting=warnings)
+    crashed = True
+    try:
+        app.run()
+        # Textual shows a crash itself and reports it here, instead of raising it.
+        crashed = bool(app.return_code)
+    finally:
+        if recorder.records and (trace or crashed or recorder.failed):
+            _save_trace(recorder, folder)
+    return EXIT_NO_ANSWER if crashed else EXIT_OK
 
 
 def _run(agent: Agent, prompt: str, folder: Path, *, trace: bool) -> int:
@@ -136,10 +171,19 @@ def _run(agent: Agent, prompt: str, folder: Path, *, trace: bool) -> int:
         return EXIT_INTERRUPTED
     finally:
         if trace or crashed or recorder.failed:
-            path = folder / "traces" / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.jsonl"
-            recorder.write(path)
-            print(f"Trace saved to {path}")
+            _save_trace(recorder, folder)
     return EXIT_OK if succeeded else EXIT_NO_ANSWER
+
+
+def _save_trace(recorder: TraceRecorder, folder: Path) -> None:
+    path = folder / "traces" / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.jsonl"
+    recorder.write(path)
+    print(f"Trace saved to {path}")
+
+
+def _in_terminal() -> bool:
+    """False if input or output is a file or a pipe, where no app can be shown."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
 
 
 def _load_env_file(path: Path) -> None:

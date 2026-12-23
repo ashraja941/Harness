@@ -9,6 +9,7 @@ never a setting. It stays in the environment, so a settings file is safe to shar
 """
 
 import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -40,7 +41,12 @@ class Settings(DataModel):
 
 
 class SettingsError(Exception):
-    """The settings file cannot be used. The message says where and why."""
+    """The settings cannot be used or saved. The message says where and why."""
+
+    def __init__(self, message: str, problems: Mapping[str, str] | None = None) -> None:
+        super().__init__(message)
+        self.problems = dict(problems or {})
+        """What is wrong with each bad setting, by name, such as `retry.max_retries`."""
 
 
 def user_settings_path() -> Path:
@@ -56,31 +62,47 @@ def load_settings(path: Path) -> tuple[Settings, list[str]]:
     still starts. Anything else wrong with the file raises SettingsError: it never
     falls back to the defaults without saying so.
     """
-    if not path.exists():
-        return Settings(), []
+    settings, unknown = _check(path, _read_object(path))
+    return settings, [f'{path}: unknown setting "{name}", ignored' for name in unknown]
 
+
+def save_settings(path: Path, changes: Mapping[str, object]) -> None:
+    """Change some settings in the file and leave the rest of it alone.
+
+    Names have dots for nested settings, such as `retry.max_retries`. A value of None
+    removes the setting, so its default is used, now and if the default ever changes.
+    Unknown keys stay in the file: a newer version may need them.
+
+    Raises SettingsError, and changes nothing, if the result would not be valid.
+    """
+    data = _read_object(path)
+    for name, value in changes.items():
+        _set_value(data, name, value)
+    settings, _ = _check(path, data)
+
+    # Save the checked values, so that "5" from a form is saved as the number 5.
+    checked = settings.model_dump(mode="json")
+    for name, value in changes.items():
+        if value is not None:
+            _set_value(data, name, get_value(checked, name))
+
+    # Write another file and then swap them, so a crash cannot leave half a file.
+    path = path.resolve()
+    temporary = path.with_name(path.name + ".tmp")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError) as error:
-        raise SettingsError(f"{path}: cannot be read. {error}") from error
-    except json.JSONDecodeError as error:
-        raise SettingsError(
-            f"{path}: not valid JSON, at line {error.lineno} column {error.colno}: "
-            f"{error.msg}"
-        ) from error
-    if not isinstance(data, dict):
-        raise SettingsError(f"{path}: must hold a JSON object, such as {{}}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError as error:
+        raise SettingsError(f"{path}: cannot be saved. {error}") from error
 
-    unknown: list[str] = []
-    known = _drop_unknown(data, Settings, "", unknown)
-    try:
-        settings = Settings.model_validate(known)
-    except ValidationError as error:
-        problems = "\n".join(_describe(problem) for problem in error.errors())
-        raise SettingsError(f"{path}:\n{problems}") from error
 
-    warnings = [f'{path}: unknown setting "{name}", ignored' for name in unknown]
-    return settings, warnings
+def get_value(data: Mapping[str, object], name: str) -> object:
+    """Look up a dotted name in nested settings. None if it is not there."""
+    value: object = data
+    for part in name.split("."):
+        value = value.get(part) if isinstance(value, Mapping) else None
+    return value
 
 
 def apply_overrides(settings: Settings, overrides: Mapping[str, object]) -> Settings:
@@ -94,6 +116,50 @@ def apply_overrides(settings: Settings, overrides: Mapping[str, object]) -> Sett
     except ValidationError as error:
         problems = "\n".join(_describe(problem) for problem in error.errors())
         raise SettingsError(f"Bad option:\n{problems}") from error
+
+
+def _read_object(path: Path) -> dict[str, object]:
+    """Read the file as a JSON object, without checking what is in it."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as error:
+        raise SettingsError(f"{path}: cannot be read. {error}") from error
+    except json.JSONDecodeError as error:
+        raise SettingsError(
+            f"{path}: not valid JSON, at line {error.lineno} column {error.colno}: "
+            f"{error.msg}"
+        ) from error
+    if not isinstance(data, dict):
+        raise SettingsError(f"{path}: must hold a JSON object, such as {{}}")
+    return data
+
+
+def _check(path: Path, data: dict[str, object]) -> tuple[Settings, list[str]]:
+    """Turn the file's contents into settings, and list the keys we do not know."""
+    unknown: list[str] = []
+    known = _drop_unknown(data, Settings, "", unknown)
+    try:
+        return Settings.model_validate(known), unknown
+    except ValidationError as error:
+        lines = "\n".join(_describe(problem) for problem in error.errors())
+        problems = {_name(problem): problem["msg"] for problem in error.errors()}
+        raise SettingsError(f"{path}:\n{lines}", problems) from error
+
+
+def _set_value(data: dict[str, object], name: str, value: object) -> None:
+    """Set a dotted name in nested settings, or remove it if the value is None."""
+    first, _, rest = name.partition(".")
+    if rest:
+        inner = data.get(first)
+        inner = inner if isinstance(inner, dict) else {}
+        _set_value(inner, rest, value)
+        value = inner or None  # Do not leave an empty group behind.
+    if value is None:
+        data.pop(first, None)
+    else:
+        data[first] = value
 
 
 def _drop_unknown(
@@ -119,5 +185,8 @@ def _drop_unknown(
 
 def _describe(problem: ErrorDetails) -> str:
     """One line for one bad value: the setting, what is wrong, and the value given."""
-    name = ".".join(str(part) for part in problem["loc"])
-    return f"  {name}: {problem['msg']}, not {json.dumps(problem['input'])}"
+    return f"  {_name(problem)}: {problem['msg']}, not {json.dumps(problem['input'])}"
+
+
+def _name(problem: ErrorDetails) -> str:
+    return ".".join(str(part) for part in problem["loc"])

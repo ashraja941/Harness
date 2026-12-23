@@ -24,7 +24,8 @@ from harness.ai.messages import (
     ToolResultMessage,
     UserMessage,
 )
-from harness.frontends.print_events import MAX_DETAIL_LENGTH, print_events
+from harness.frontends.print_events import print_events
+from harness.frontends.text import MAX_LINE_LENGTH
 
 
 async def stream(*events: AgentEvent) -> AsyncIterator[AgentEvent]:
@@ -91,7 +92,7 @@ async def test_long_or_strange_text_stays_on_one_safe_line(
     detail = line.removeprefix("MessageAdded").strip()
     assert detail.startswith("user: one [31mtwo xxx")
     assert detail.endswith("...")
-    assert len(detail) == MAX_DETAIL_LENGTH
+    assert len(detail) == MAX_LINE_LENGTH
 
 
 async def test_reports_a_run_that_did_not_finish(

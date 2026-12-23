@@ -27,9 +27,9 @@ from harness.ai.messages import (
     ToolCallBlock,
     ToolResultMessage,
 )
+from harness.frontends.text import one_line
 
 DETAIL_COLUMN = 32
-MAX_DETAIL_LENGTH = 80
 
 
 async def print_events(events: AsyncIterable[AgentEvent]) -> bool:
@@ -44,7 +44,7 @@ async def print_events(events: AsyncIterable[AgentEvent]) -> bool:
         name = type(event).__name__
         if name.endswith("Finished"):
             depth -= 1
-        line = ("  " * depth + name).ljust(DETAIL_COLUMN) + _shorten(_describe(event))
+        line = ("  " * depth + name).ljust(DETAIL_COLUMN) + one_line(_describe(event))
         print(line.rstrip(), flush=True)
         if name.endswith("Started"):
             depth += 1
@@ -114,16 +114,3 @@ def _describe_call(call: ToolCallBlock) -> str:
 
 def _describe_result(result: ToolResultMessage) -> str:
     return f"error: {result.content}" if result.is_error else result.content
-
-
-def _shorten(text: str) -> str:
-    """Fit text on one line.
-
-    Control characters are removed, because text from a file or a model could contain
-    codes that change how the terminal behaves.
-    """
-    printable = "".join(char if char.isprintable() else " " for char in text)
-    line = " ".join(printable.split())
-    if len(line) > MAX_DETAIL_LENGTH:
-        return line[: MAX_DETAIL_LENGTH - 3] + "..."
-    return line

@@ -1,0 +1,351 @@
+"""The full-screen app, driven by a simulated keyboard and a fake model."""
+
+import asyncio
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+
+import pytest
+from pydantic import JsonValue
+from textual.await_complete import AwaitComplete
+from textual.events import Key
+from textual.pilot import Pilot
+from textual.widgets import Markdown, Static
+
+from harness.agent.agent import Agent
+from harness.agent.tools import Tool
+from harness.ai.errors import ErrorInfo
+from harness.ai.events import ProviderEvent, ResponseFailed, ResponseOutcome
+from harness.ai.messages import (
+    AssistantMessage,
+    ReasoningBlock,
+    TextBlock,
+    ToolCallBlock,
+    UserMessage,
+)
+from harness.ai.provider import ModelRequest
+from harness.ai.providers.fake import FakeProvider
+from harness.ai.tools import ToolSpec
+from harness.frontends.settings_page import SettingsPage
+from harness.frontends.terminal import PromptBox, TerminalApp
+from harness.frontends.trace import TraceRecorder
+from harness.frontends.transcript import Item, Transcript
+
+FAILURE = ResponseFailed(
+    error=ErrorInfo(kind="auth", message="Bad key", retryable=False)
+)
+
+
+class PausingProvider(FakeProvider):
+    """Stops after the first piece of each reply until the test opens the gate."""
+
+    def __init__(self, *responses: AssistantMessage | ResponseOutcome) -> None:
+        super().__init__(responses)
+        self.gate = asyncio.Event()
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
+        pieces = 0
+        async for event in super().stream(request):
+            yield event
+            pieces += event.type == "text_delta"
+            if pieces == 1:
+                await self.gate.wait()
+
+
+def reply(text: str) -> AssistantMessage:
+    return AssistantMessage(
+        provider="fake", model="scripted", content=(TextBlock(text=text),)
+    )
+
+
+def create_app(
+    provider: FakeProvider, *tools: Tool, settings_path: Path = Path("unused.json")
+) -> TerminalApp:
+    agent = Agent(provider=provider, model="scripted", system="", tools=tools)
+    return TerminalApp(agent, TraceRecorder(), settings_path)
+
+
+async def ask(pilot: Pilot[None], text: str) -> None:
+    box = pilot.app.query_one(PromptBox)
+    box.insert(text)
+    await pilot.press("enter")
+
+
+async def wait_until(pilot: Pilot[None], check: Callable[[], bool]) -> None:
+    for _ in range(300):
+        if check():
+            return
+        await pilot.pause(0.01)
+    raise AssertionError("this never happened")
+
+
+def shown(app: TerminalApp) -> list[str]:
+    """Everything in the conversation, from top to bottom."""
+    return [
+        widget.source if isinstance(widget, Markdown) else str(widget.content)
+        for widget in app.query_one(Transcript).children
+        if isinstance(widget, Markdown | Static)
+    ]
+
+
+def status(app: TerminalApp) -> str:
+    return str(app.query_one("#status", Static).content)
+
+
+def prompts_sent(provider: FakeProvider) -> list[object]:
+    """What the user messages were in the last request."""
+    return [
+        message.content
+        for message in provider.requests[-1].messages
+        if isinstance(message, UserMessage)
+    ]
+
+
+async def test_a_second_question_includes_the_first() -> None:
+    provider = FakeProvider([reply("**One**"), reply("Two")])
+    app = create_app(provider)
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "**One**" in shown(app))
+        await wait_until(pilot, lambda: status(app) == "Ready")
+        await ask(pilot, "second")
+        await wait_until(pilot, lambda: "Two" in shown(app))
+
+        assert shown(app) == ["first", "**One**", "second", "Two"]
+    assert len(provider.requests[-1].messages) == 3  # first, One, second
+
+
+async def test_thinking_and_tools_get_one_line_each() -> None:
+    async def read(arguments: dict[str, JsonValue]) -> str:
+        return "a\nb"
+
+    tool = Tool(
+        spec=ToolSpec(name="read", description="", parameters={"type": "object"}),
+        run=read,
+    )
+    asks_for_tools = AssistantMessage(
+        provider="fake",
+        model="scripted",
+        content=(
+            ReasoningBlock(text="Look at it."),
+            ToolCallBlock(id="1", name="read", arguments={"path": "a.md"}),
+            ToolCallBlock(id="2", name="nope", arguments={}),
+        ),
+    )
+    app = create_app(FakeProvider([asks_for_tools, reply("Done")]), tool)
+    async with app.run_test() as pilot:
+        await ask(pilot, "go")
+        await wait_until(pilot, lambda: "Done" in shown(app))
+
+        assert shown(app)[1:3] == ["Thought: Look at it.", "> read a.md: 2 lines"]
+        assert shown(app)[3].startswith("> nope: There is no tool named 'nope'")
+
+
+async def test_you_can_type_and_send_while_the_agent_works() -> None:
+    provider = PausingProvider(reply("One and more"), reply("Two"))
+    app = create_app(provider)
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "One" in shown(app))
+        await ask(pilot, "second")
+        await pilot.press("d", "r", "a", "f", "t")
+
+        # It waits, and nothing was sent yet.
+        assert str(app.query_one("#waiting", Static).content) == "Waiting: second"
+        assert len(provider.requests) == 1
+
+        provider.gate.set()
+        await wait_until(pilot, lambda: "Two" in shown(app))
+        assert prompts_sent(provider) == ["first", "second"]
+        assert app.query_one(PromptBox).text == "draft"
+        assert not app.query_one("#waiting").display
+
+
+async def test_escape_stops_the_run_and_returns_waiting_messages() -> None:
+    provider = PausingProvider(reply("One and more"), reply("Two"))
+    app = create_app(provider)
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "One" in shown(app))
+        await ask(pilot, "second")
+        await pilot.press("d", "escape")
+        await wait_until(pilot, lambda: status(app) == "Ready")
+
+        assert shown(app) == ["first", "One", "Stopped."]
+        assert app.query_one(PromptBox).text == "second\n\nd"
+
+        # The conversation goes on, and the model learns that it was stopped.
+        provider.gate.set()
+        await pilot.press("enter")
+        await wait_until(pilot, lambda: "Two" in shown(app))
+        assert prompts_sent(provider) == [
+            "first",
+            "[The user stopped this run.]",
+            "second\n\nd",
+        ]
+
+
+async def test_a_failure_is_explained_and_the_conversation_goes_on() -> None:
+    app = create_app(FakeProvider([FAILURE, reply("Two")]))
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: status(app) == "Ready")
+        assert shown(app)[1].startswith("Error (auth): Bad key\nCheck the API key")
+
+        await ask(pilot, "again")
+        await wait_until(pilot, lambda: "Two" in shown(app))
+
+
+async def test_control_characters_and_markup_are_not_obeyed() -> None:
+    app = create_app(FakeProvider([reply("a\x1b]0;evil\x07b")]))
+    async with app.run_test() as pilot:
+        await ask(pilot, "[red]hello")
+        await wait_until(pilot, lambda: status(app) == "Ready")
+
+        assert shown(app) == ["[red]hello", "a]0;evilb"]
+
+
+async def test_leaving_stops_the_run_first() -> None:
+    app = create_app(PausingProvider(reply("One and more")))
+    recorder = app._recorder
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "One" in shown(app))
+        await pilot.press("ctrl+q")
+        await wait_until(pilot, lambda: not app.is_running)
+
+    last = recorder.records[-1].event
+    assert last.type == "run_finished" and last.reason == "cancelled"
+    assert app.return_code == 0
+
+
+async def test_new_lines_and_mistyped_commands() -> None:
+    provider = FakeProvider([reply("One")])
+    app = create_app(provider)
+    async with app.run_test() as pilot:
+        await ask(pilot, "/setings")
+        assert provider.requests == []
+        assert app.query_one(PromptBox).text == "/setings"
+
+        app.query_one(PromptBox).clear()
+        await pilot.press("a", "ctrl+j", "b", "enter")
+        await wait_until(pilot, lambda: "One" in shown(app))
+        assert prompts_sent(provider) == ["a\nb"]
+
+
+async def test_the_settings_open_during_a_run(tmp_path: Path) -> None:
+    provider = PausingProvider(reply("One and more"))
+    app = create_app(provider, settings_path=tmp_path / "settings.json")
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "One" in shown(app))
+        await ask(pilot, "/settings")
+        await wait_until(pilot, lambda: isinstance(app.screen, SettingsPage))
+        provider.gate.set()
+        await wait_until(pilot, lambda: "One and more" in shown(app))
+
+        await pilot.press("escape")
+        await wait_until(pilot, lambda: not isinstance(app.screen, SettingsPage))
+
+
+async def test_it_follows_the_bottom_unless_you_scroll_up() -> None:
+    long = "\n\n".join(f"Paragraph {number}" for number in range(40))
+    provider = PausingProvider(reply("short"), reply(long), reply(long))
+    provider.gate.set()
+    app = create_app(provider)
+    transcript = app._transcript
+    async with app.run_test(size=(80, 24)) as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: status(app) == "Ready")
+        assert transcript.scroll_y == 0  # Too little to scroll, so it is at the top.
+
+        await ask(pilot, "second")
+        await wait_until(pilot, lambda: status(app) == "Ready")
+        await pilot.pause()
+        assert transcript.scroll_y == transcript.max_scroll_y > 0
+
+        await pilot.press("pageup")
+        await pilot.pause()
+        assert transcript.scroll_y < transcript.max_scroll_y
+
+        await ask(pilot, "third")
+        await wait_until(pilot, lambda: status(app) == "Ready")
+        await pilot.pause()
+        assert transcript.scroll_y == transcript.max_scroll_y
+
+
+async def test_nothing_typed_right_after_enter_is_lost() -> None:
+    app = create_app(FakeProvider([reply("One")]))
+    async with app.run_test() as pilot:
+        box = app.query_one(PromptBox)
+        box.insert("first")
+        # Both keys are waiting before the app gets to handle the first.
+        box.post_message(Key("enter", None))
+        box.post_message(Key("d", "d"))
+        await wait_until(pilot, lambda: "One" in shown(app))
+
+        assert box.text == "d"
+
+
+async def test_a_long_conversation_only_has_widgets_for_the_newest_part() -> None:
+    app = create_app(FakeProvider([]))
+    transcript = app._transcript
+    async with app.run_test(size=(80, 24)) as pilot:
+        for number in range(100):
+            await transcript.add(Item("user", f"line {number}"))
+            await pilot.pause(0)
+        assert len(transcript.items) == 100
+        assert len(transcript.children) < 40  # Three screens of two rows each.
+        assert shown(app)[-1] == "line 99"
+
+        # Scrolling to the top brings earlier ones back, and what you see stays put.
+        oldest = transcript.children[0]
+        transcript.scroll_home(animate=False)
+        await wait_until(pilot, lambda: transcript.children[0] is not oldest)
+        await wait_until(pilot, lambda: not transcript._loading)
+        await pilot.pause()
+        assert oldest.region.y == transcript.region.y + 1  # Its margin is above it.
+
+        # Going on reaches the very first one.
+        while shown(app)[0] != "line 0":
+            await pilot.press("pageup")
+            await pilot.pause(0.01)
+        assert shown(app) == [f"line {number}" for number in range(100)]
+
+        # Back at the bottom, the next message removes them again.
+        transcript.scroll_end(animate=False)
+        await pilot.pause()
+        await transcript.add(Item("user", "line 100"))
+        assert len(transcript.children) < 40  # Three screens of two rows each.
+
+
+async def test_fast_replies_are_drawn_a_few_times_a_second(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    draws = 0
+    append = Markdown.append
+
+    def counting_append(widget: Markdown, text: str) -> AwaitComplete:
+        nonlocal draws
+        draws += 1
+        return append(widget, text)
+
+    monkeypatch.setattr(Markdown, "append", counting_append)
+    text = "word " * 500 + "end"
+    app = create_app(FakeProvider([reply(text)]))
+    async with app.run_test() as pilot:
+        await ask(pilot, "go")
+        await wait_until(pilot, lambda: status(app) == "Ready")
+
+        assert shown(app) == ["go", text]
+        assert app._transcript.items[-1].text == text
+    assert draws < 50  # and not one for each of the 501 pieces
+
+
+async def test_leaving_twice_leaves_at_once() -> None:
+    app = create_app(PausingProvider(reply("One and more")))
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "One" in shown(app))
+        await pilot.press("ctrl+q", "ctrl+q")
+        await wait_until(pilot, lambda: not app.is_running)
+    assert app.return_code == 0

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from harness.coding.settings import (
     SettingsError,
     apply_overrides,
     load_settings,
+    save_settings,
     user_settings_path,
 )
 
@@ -148,3 +150,36 @@ def test_a_bad_override_is_refused_like_a_bad_file() -> None:
     assert str(error.value) == (
         'Bad option:\n  model: String should have at least 1 character, not ""'
     )
+
+
+def test_saved_settings_load_again(tmp_path: Path) -> None:
+    path = tmp_path / "new folder" / "settings.json"
+
+    save_settings(path, {"model": "gpt-6.3-astra", "retry.max_retries": "5"})
+
+    settings, warnings = load_settings(path)
+    assert settings == Settings(model="gpt-6.3-astra", retry=RetryPolicy(max_retries=5))
+    assert warnings == []
+    assert list(path.parent.iterdir()) == [path]  # no temporary file is left
+
+
+def test_saving_leaves_the_rest_of_the_file_alone(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(
+        '{"colour": "blue", "max_turns": 7, "retry": {"max_retries": 5, "new": 1}}'
+    )
+
+    save_settings(path, {"max_turns": None, "retry.max_retries": None})
+
+    assert json.loads(path.read_text()) == {"colour": "blue", "retry": {"new": 1}}
+
+
+def test_bad_values_are_named_and_change_nothing(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text('{"max_turns": 7}')
+
+    with pytest.raises(SettingsError) as caught:
+        save_settings(path, {"model": "gpt-6.3-astra", "retry.max_retries": "50"})
+
+    assert list(caught.value.problems) == ["retry.max_retries"]
+    assert path.read_text() == '{"max_turns": 7}'

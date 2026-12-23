@@ -22,8 +22,9 @@ context fills up.
 OpenAI, uses `read`, retries what can be retried, and saves a trace when asked or when
 something fails. `uv run harness --demo` does the same with a scripted model.
 
-**Now:** milestone 3, a conversation. The agent can be cancelled; next is the terminal
-frontend.
+**Now:** milestone 3, a conversation. The agent can be cancelled, and the terminal
+frontend with its settings page is built. Next are the tools to list and search files,
+and better reading.
 
 Each milestone builds the basic version first and checks it against "Done when". Extras
 come after that, in their own small changes.
@@ -99,8 +100,8 @@ repo using `read`.
 
 **Status:** steps 1 to 6 work against the real API. In step 7, errors (7.1 and 7.2)
 and settings (7.3 and 7.4, with flags on top) are done. Retries (7.5) work in the loop,
-tested with the fake provider, and exit codes (7.6) are done. Saving settings waits
-for the settings page, in milestone 3.
+tested with the fake provider, and exit codes (7.6) are done. The settings page (7.7)
+and saving came with the terminal frontend in milestone 3.
 
 #### Settings, in detail
 
@@ -159,10 +160,8 @@ to defaults without saying so.
 4. Saving, so the settings page has something to call. Tested by saving, loading and
    comparing.
 
-**To decide**
-
-- Should there be a `harness settings` command before the settings page, to show
-  where the file is and what each value is set to?
+**Decided:** no `harness settings` command. `/settings` in the conversation shows where
+the file is and what each value is set to.
 
 **Decided:**
 
@@ -227,6 +226,17 @@ are worth supporting?
   keeps it.
 - **Every tool call gets a result:** the real one, "Cancelled by the user." or "Not run:
   cancelled by the user."
+- **The frontend is a full-screen app made with Textual.** Typing while the agent works
+  was a must. Tau uses Textual too; Pi wrote its own library. The app keeps no
+  conversation: the agent does, and the app draws its events.
+- **Only the newest part of a conversation has widgets,** about three screens. The rest
+  is plain data, and scrolling up builds it again. Every widget slows down each redraw
+  and Python's garbage collector: with all of them kept, 150 answers froze the app for
+  up to 0.7s, and now 200 answers stay below 0.1s. Tau does the same.
+- **A message sent during a run waits in the frontend** until that run is done. After a
+  cancel or a failure it goes back to the box, because it was written for a run that did
+  not go as planned. Letting the agent see it during the run is steering, for later.
+- **Changed settings apply from the next conversation.**
 - **A cancelled run ends with a user message,** `[The user stopped this run.]`, so the
   model knows why the work stopped.
 

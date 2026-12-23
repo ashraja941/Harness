@@ -10,7 +10,7 @@ It borrows ideas from other agents, mainly the three-layer design of
 ## Design
 
 ```text
-frontends   print, interactive, later TUI or web    shows events, sends commands
+frontends   terminal app, print, later web          shows events, sends commands
    |  commands down                                 ^ events up
 coding      file and shell tools, system prompt, sessions, config
 agent       the loop, agent events, tool execution
@@ -28,11 +28,15 @@ ai          messages, tool specs, provider events, model adapters
 
 ## Status
 
-It answers one question at a time using OpenAI and a `read` tool:
-`uv run harness "What does README.md say?"`, with `OPENAI_API_KEY` in `.env`.
+`uv run harness` opens a conversation in the terminal, using OpenAI and a `read` tool,
+with `OPENAI_API_KEY` in `.env`. Enter sends, Ctrl+J starts a new line, Escape stops the
+agent and Ctrl+Q or `/exit` leaves. You can type while it works: what you send then waits
+until it is done. `/settings` changes the settings. The conversation is not saved.
+
+`uv run harness "What does README.md say?"` answers one question and prints every event.
 `uv run harness --demo` runs a scripted conversation with no key. `--trace` saves every
 event to `traces/`, and a trace is saved by itself when a run fails. It exits with 0
-when the model gave a final answer, 1 when it did not, 2 when it was used wrongly and
+when the model gave a final answer or you left the conversation, 1 when it did not, 2 when it was used wrongly and
 130 after Ctrl+C; `uv run harness --help` lists them.
 
 [docs/plan.md](docs/plan.md) has the direction, the milestones and where we are.

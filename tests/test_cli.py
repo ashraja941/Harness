@@ -10,6 +10,7 @@ from harness.ai.errors import ErrorInfo
 from harness.ai.events import ResponseFailed
 from harness.ai.providers.fake import FakeProvider
 from harness.cli import _load_env_file, main
+from harness.frontends.terminal import TerminalApp
 from harness.frontends.trace import TraceRecord
 
 
@@ -235,3 +236,29 @@ def test_ctrl_c_exits_with_130_and_saves_a_trace(
     output = capsys.readouterr().out
     assert "Stopped." in output
     assert "Traceback" not in output
+
+
+@pytest.mark.parametrize(
+    ("app_code", "flags", "exit_code", "traces"),
+    [(0, [], 0, 0), (0, ["--trace"], 0, 1), (1, [], 1, 1)],
+    ids=["left", "left with a trace", "crashed"],
+)
+def test_without_a_prompt_a_conversation_opens(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    app_code: int,
+    flags: list[str],
+    exit_code: int,
+    traces: int,
+) -> None:
+    def run_app(app: TerminalApp) -> None:
+        app._recorder.records.append(TraceRecord(seconds=0, event=RunStarted()))
+        app._return_code = app_code
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(harness.cli, "_in_terminal", lambda: True)
+    monkeypatch.setattr(TerminalApp, "run", run_app)
+
+    assert main(flags) == exit_code
+    assert len(list(tmp_path.glob("traces/*.jsonl"))) == traces

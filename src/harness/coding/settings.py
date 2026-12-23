@@ -1,6 +1,6 @@
 """Every choice a user can make, in one place.
 
-The file, the flags and a future settings page all use this model, so they cannot
+The file, the flags and the settings page all use this model, so they cannot
 disagree. Each field has a default, limits and a description, and a settings page can
 build its form from `Settings.model_json_schema()`.
 

@@ -16,13 +16,17 @@ Fill this in as each adapter is built. Check the docs again at that point.
 
 ### OpenAI (Responses API)
 
-- **Order:** not stated in the docs we read. Their examples put fixed instructions
-  first. Measure it using the cached token count once the adapter works.
+- **Order:** OpenAI's own hidden instructions, tools, developer message, history.
+- **Our system prompt is in the wrong place for newer models.** We send it as
+  `instructions`. From GPT-6.2 on, these go after the history, are never cached and are
+  paid in full on every request. A `developer` message at the start of `input` is cached.
 - **Caching:** automatic. Needs at least 1,024 tokens on GPT-5.6 and later.
 - **Also breaks the cache:** changing the model, the tools or their order, reasoning
   effort, verbosity, output format, or the parallel tool call setting.
 - **Cost on GPT-5.6 and later:** reading costs 0.1x normal input, less on some models.
   Writing costs 1.25x for 30 minutes or 2.5x for 12 hours.
+- **Long requests cost more:** on GPT-6 models, input costs 2x and output 1.5x above
+  272,000 tokens, according to [models.dev](https://models.dev).
 - **Reasoning:** must be sent back with tool results. With `store: false` it comes
   encrypted.
 - **Why not Chat Completions:** from GPT-5.4 on, it does not support tool calls with

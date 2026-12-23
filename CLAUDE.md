@@ -1,16 +1,20 @@
 # Harness
 
 A coding agent whose owner wants to understand every part of it. Clear, small code
-matters more than features or speed of delivery. See `README.md` for the design.
+matters more than features or speed of delivery. It will also become an agent SDK with
+full observability, and both shape the code from now on.
 
-Follow `docs/plan.md`. Before starting a milestone, compare how other agents do it and
-settle its open questions with the owner. Update the plan when a milestone ends.
+- `docs/plan.md` has the goal, the order of the milestones and the decisions made.
+- Linear, project "Harness", has what is left to do. Delete an issue when it is finished.
+- Before starting a milestone, compare how other agents do it and settle its open
+  questions with the owner.
 
 ## Working rules
 
-- Make one small change at a time, covering one idea.
+- Make one small change at a time, covering one idea. Frontend code may come in bigger
+  pieces, with the flow explained afterwards.
 - Say briefly what the change does, how other agents handle it, and why this choice
-  was made. Do not quiz the owner.
+  was made. Do not quiz the owner or turn the project into lessons.
 - Leave the change uncommitted and stop. Commit only when the owner says so.
 - The owner may edit, move or rewrite anything. Re-read files before continuing and
   build on their version.
@@ -20,10 +24,22 @@ settle its open questions with the owner. Update the plan when a milestone ends.
 - Add a dependency only in the commit that needs it.
 - Name functions that build something `create_...`, not `make_...`.
 
+## Docs
+
+- Give every fact one home: tasks and progress in Linear, how code works in the code,
+  history in git, and direction and decisions in `docs/plan.md`.
+- Do not write docs that go through the code file by file, or that track progress.
+- When a change makes a sentence in a doc wrong, fix or remove it in the same change. When
+  a decision changes, replace the old one.
+
 ## Architecture rules
 
 - Layers, top to bottom: frontends, `coding`, `agent`, `ai`. Imports only point down.
 - Frontends only receive events and send commands. They never reach into the loop.
+- Do not put anything in `cli.py` or a frontend that another application would need. It
+  belongs in `coding`, behind `CodingSession`.
+- Events only tell what happened. Only hooks may block or change something.
+- Everything added to a request must have a source we can name, so its cost can be shown.
 - Events, commands and messages are Pydantic models that survive a JSON round trip.
 - Every `...Started` event has a `...Finished` event, and it is always sent, even after
   a failure or a cancel. Single moments, such as deltas and `MessageAdded`, need no pair.

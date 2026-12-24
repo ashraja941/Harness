@@ -84,7 +84,8 @@ use it together.
 - **Messages sent during a run belong in the agent layer,** as in Tau and Pi, because only
   the loop knows when one can be added. The terminal app holds them until steering is
   built.
-- **A test checks that imports only point down.**
+- **A test checks that imports only point down,** and that applications use only
+  `CodingSession` and the plain data around it.
 
 ### The loop
 

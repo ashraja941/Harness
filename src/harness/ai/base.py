@@ -1,5 +1,3 @@
-"""The base class shared by all messages, events and tool descriptions."""
-
 from pydantic import BaseModel, ConfigDict
 
 

@@ -1,5 +1,3 @@
-"""The `read` tool."""
-
 import asyncio
 from pathlib import Path
 

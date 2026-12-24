@@ -32,6 +32,14 @@ full observability, and both shape the code from now on.
 - When a change makes a sentence in a doc wrong, fix or remove it in the same change. When
   a decision changes, replace the old one.
 
+## Comments
+
+- A comment must tell the reader something useful that the code does not: what a function
+  is for and how to use it, or a surprise they must know.
+- Do not repeat what a name or a line already says.
+- Do not excuse a problem. Fix it. If it has to wait, make a Linear issue and name it in
+  the comment.
+
 ## Architecture rules
 
 - Layers, top to bottom: frontends, `coding`, `agent`, `ai`. Imports only point down.

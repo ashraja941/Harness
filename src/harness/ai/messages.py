@@ -26,8 +26,6 @@ class _AssistantBlockBase(DataModel):
 
 
 class TextBlock(_AssistantBlockBase):
-    """Text written by the model."""
-
     type: Literal["text"] = "text"
     text: str
 
@@ -59,8 +57,6 @@ type AssistantBlock = Annotated[
 
 
 class UserMessage(DataModel):
-    """Something the user said."""
-
     role: Literal["user"] = "user"
     content: str
 
@@ -68,7 +64,8 @@ class UserMessage(DataModel):
 class AssistantMessage(DataModel):
     """One model response, with its blocks in the order they were written.
 
-    It is complete, unless the user cancelled it. Then it is only the text they saw.
+    It can be incomplete: cut off at the token limit, or only the text the user saw
+    before they cancelled.
     """
 
     role: Literal["assistant"] = "assistant"

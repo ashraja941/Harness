@@ -1,8 +1,8 @@
 """What went wrong with a request, in a form that belongs to no provider.
 
 Each adapter turns its provider's errors into an ErrorInfo. Everything above the `ai`
-layer reads only this: the loop to decide whether to retry, a frontend to explain the
-problem, and a headless run to choose its exit code.
+layer reads only this: the loop to decide whether to retry, and a frontend to explain
+the problem.
 """
 
 from typing import Literal

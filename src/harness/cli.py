@@ -1,4 +1,4 @@
-"""The `harness` command. This is where all the layers are connected."""
+"""The `harness` command."""
 
 import argparse
 import asyncio
@@ -41,7 +41,10 @@ exit codes:
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
-    """Run the command and return its exit code, one of the EXIT_... values."""
+    """Run the command and return its exit code, one of the EXIT_... values.
+
+    For --help and bad flags, argparse exits by itself instead of returning.
+    """
     _use_utf8_output()
     try:
         settings, warnings = load_settings(user_settings_path())
@@ -133,7 +136,7 @@ def _converse(
     One trace covers the whole conversation. It is saved for the same reasons as after
     a single prompt.
     """
-    # Loading Textual takes a quarter of a second, so only do it when it is needed.
+    # Loading Textual is slow, so only do it when it is needed.
     from harness.frontends.terminal import TerminalApp
 
     # Python stops everything now and then to look for garbage among all objects. What
@@ -190,7 +193,7 @@ def _load_env_file(path: Path) -> None:
     """Copy `NAME=value` lines from a .env file into the environment.
 
     A variable that is already set wins, so the file never overrides the shell.
-    Blank lines and lines starting with # are skipped.
+    Blank lines, lines starting with # and lines without = are skipped.
     """
     if not path.is_file():
         return

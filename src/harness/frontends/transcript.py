@@ -5,7 +5,7 @@ An event first changes the list of items, which is plain data, and then the scre
     MessageAdded (your prompt)      a "user" item: your text, in a coloured block
     ReasoningStarted ... Finished   a "note" item: one grey line
     TextStarted                     an "answer" item: an empty Markdown widget
-    TextDelta                       more text in it, drawn a few times a second
+    TextDelta                       more text in it, drawn in batches
     ToolStarted, ToolFinished       a "note" item, which is updated with the result
     RetryWaiting, RunFinished       a "note" or "problem", if there is something to say
 

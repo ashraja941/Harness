@@ -384,7 +384,7 @@ async def _read_server_sent_events(
 
 
 def _read_details(headers: httpx.Headers) -> dict[str, Any]:
-    """The only two headers we keep. Everything else, auth included, is left behind.
+    """What the headers say about the request. The others, auth included, are left out.
 
     `x-request-id` is OpenAI's id for the request. `openai-processing-ms` is how long
     OpenAI says it worked on it.
@@ -454,7 +454,6 @@ def _failure_from_status(response: httpx.Response) -> ResponseFailed:
 
 
 def _failure_from_stream(error: dict[str, Any]) -> ResponseFailed:
-    """Explain an error that OpenAI sent inside the stream."""
     kind, retryable = _classify(None, error.get("code"))
     message = f"OpenAI: {error.get('message', 'unknown error')}"
     return _failure(kind, message, retryable=retryable)

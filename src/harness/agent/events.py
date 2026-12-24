@@ -1,4 +1,4 @@
-"""What the agent reports while it works. Frontends see these and nothing else.
+"""What the agent reports while it works.
 
 There are three levels, each inside the one before:
 
@@ -38,14 +38,10 @@ from harness.ai.messages import Message, ToolCallBlock, ToolResultMessage
 
 
 class RunStarted(DataModel):
-    """The agent has started working on a prompt."""
-
     type: Literal["run_started"] = "run_started"
 
 
 class RunFinished(DataModel):
-    """The agent has stopped and is ready for another prompt."""
-
     type: Literal["run_finished"] = "run_finished"
     reason: Literal["done", "max_tokens", "turn_limit", "failed", "cancelled"]
     """Why it stopped. Only `done` means the model gave a final answer. `cancelled`
@@ -57,8 +53,6 @@ class RunFinished(DataModel):
 
 
 class TurnStarted(DataModel):
-    """The agent is about to ask the model what to do next."""
-
     type: Literal["turn_started"] = "turn_started"
     number: int
     """Counts from 1 within a run."""
@@ -107,12 +101,9 @@ class RetryWaiting(DataModel):
     max_retries: int
     """How many retries are allowed for one request."""
     wait_seconds: float
-    """How long the agent waits before sending the request again."""
 
 
 class MessageAdded(DataModel):
-    """A complete message was added to the history."""
-
     type: Literal["message_added"] = "message_added"
     message: Message
 

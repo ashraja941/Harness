@@ -60,15 +60,11 @@ class TextStarted(DataModel):
 
 
 class TextDelta(DataModel):
-    """The next piece of the open block of text."""
-
     type: Literal["text_delta"] = "text_delta"
     text: str
 
 
 class TextFinished(DataModel):
-    """The model has stopped writing this block of text."""
-
     type: Literal["text_finished"] = "text_finished"
 
 
@@ -162,8 +158,7 @@ BlockFinished = ReasoningFinished | TextFinished | ToolCallWritingFinished
 def create_ending(started: BlockStarted) -> BlockFinished:
     """The event that closes the block `started` opened.
 
-    This is the only place that pairs them, so code that has to close blocks after a
-    failure cannot get a pair wrong.
+    Use it to close blocks after a failure, so that the pairs always match.
     """
     match started:
         case ReasoningStarted():

@@ -1,10 +1,10 @@
-"""Every choice a user can make, in one place.
+"""The user's settings, and the file they are saved in.
 
-The file, the flags and the settings page all use this model, so they cannot
-disagree. Each field has a default, limits and a description, and a settings page can
-build its form from `Settings.model_json_schema()`.
+The file, the flags and the settings page are all checked by this model. Each field has
+a default, limits and a description, and a settings page can build its form from
+`Settings.model_json_schema()`.
 
-The lower layers never read settings: `cli.py` hands them plain values. The API key is
+The lower layers never read settings: they are handed plain values. The API key is
 never a setting. It stays in the environment, so a settings file is safe to share.
 """
 
@@ -50,7 +50,6 @@ class SettingsError(Exception):
 
 
 def user_settings_path() -> Path:
-    """Where the user's settings live: `~/.harness/settings.json`."""
     return Path.home() / ".harness" / "settings.json"
 
 

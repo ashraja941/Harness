@@ -7,7 +7,7 @@ That is why you can type while the agent works:
     keys    -> PromptBox -> on_prompt_box_submitted -> _start, or the waiting list
     worker  -> _work -> agent.run(prompt) -> each event -> Transcript.show
 
-The app keeps no conversation. The Agent does that, and the app only draws its events.
+The Agent keeps the conversation, and the app only draws its events.
 
 To stay quick, nothing here may take long: while one method works, no key is handled.
 Slow work belongs in a worker that waits with `await`, or in a thread.
@@ -203,7 +203,7 @@ class TerminalApp(App[None]):
         """Show everything that happens after one prompt. True if it was answered."""
         answered = False
         async for event in self._recorder.watch(self._agent.run(prompt)):
-            # Again, in case the user asked before the run had really begun.
+            # Until ASH-51: Agent.cancel does nothing before the run has really begun.
             if self._stopping:
                 self._agent.cancel()
             elif activity := describe_activity(event):

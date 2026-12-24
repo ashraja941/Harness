@@ -1,7 +1,7 @@
 """What a frontend can ask the agent to do. Events go up; commands come down.
 
-Like events, commands are plain data that survive a JSON round trip, so a frontend
-could one day send them from another process.
+Like events, commands are plain data that survive a JSON round trip, so they can
+be sent from another process.
 """
 
 from typing import Annotated, Literal

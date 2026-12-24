@@ -82,6 +82,28 @@ async def test_cancel_stops_the_run(tmp_path: Path) -> None:
     )
 
 
+async def test_every_run_is_recorded(tmp_path: Path) -> None:
+    provider = FakeProvider([reply(TextBlock(text="1")), reply(TextBlock(text="2"))])
+    session = CodingSession.create(tmp_path, provider=provider)
+
+    events = [event async for event in session.run("first")]
+    events += [event async for event in session.run("second")]
+
+    assert [record.event for record in session.trace.records] == events
+
+
+async def test_can_run_again_after_the_events_were_left_early(tmp_path: Path) -> None:
+    provider = FakeProvider([reply(TextBlock(text="2"))])
+    session = CodingSession.create(tmp_path, provider=provider)
+    first = session.run("first")
+    await anext(first)
+    await first.aclose()
+
+    events = [event async for event in session.run("second")]
+
+    assert events[-1] == RunFinished(reason="done", turns=1)
+
+
 async def test_built_in_and_extra_tools_both_work(tmp_path: Path) -> None:
     (tmp_path / "a.txt").write_text("inside")
     calls = reply(

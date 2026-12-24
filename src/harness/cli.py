@@ -17,9 +17,9 @@ from harness.coding.settings import (
     load_settings,
     user_settings_path,
 )
+from harness.coding.trace import TraceRecorder
 from harness.demo import PROMPT, create_demo_provider
 from harness.frontends.print_events import print_events
-from harness.frontends.trace import TraceRecorder
 
 # Exit codes, following the usual Unix habits. Scripts only learn whether it worked;
 # what went wrong is in the output and the trace.
@@ -130,16 +130,15 @@ def _converse(
     # is loaded by now stays until the end, so leave it out: it makes the stops shorter.
     gc.freeze()
 
-    recorder = TraceRecorder()
-    app = TerminalApp(session, recorder, user_settings_path(), greeting=warnings)
+    app = TerminalApp(session, user_settings_path(), greeting=warnings)
     crashed = True
     try:
         app.run()
         # Textual shows a crash itself and reports it here, instead of raising it.
         crashed = bool(app.return_code)
     finally:
-        if recorder.records and (trace or crashed or recorder.failed):
-            _save_trace(recorder, folder)
+        if session.trace.records and (trace or crashed or session.trace.failed):
+            _save_trace(session.trace, folder)
     return EXIT_NO_ANSWER if crashed else EXIT_OK
 
 
@@ -150,18 +149,17 @@ def _run(session: CodingSession, prompt: str, folder: Path, *, trace: bool) -> i
     when Ctrl+C stopped it, because those are the times one is needed to find out what
     happened.
     """
-    recorder = TraceRecorder()
     crashed = True
     try:
-        succeeded = asyncio.run(print_events(recorder.watch(session.run(prompt))))
+        succeeded = asyncio.run(print_events(session.run(prompt)))
         crashed = False
     except KeyboardInterrupt:
         # Asked for, so not shown as a crash. The trace is still saved below.
         print("\nStopped.")
         return EXIT_INTERRUPTED
     finally:
-        if trace or crashed or recorder.failed:
-            _save_trace(recorder, folder)
+        if trace or crashed or session.trace.failed:
+            _save_trace(session.trace, folder)
     return EXIT_OK if succeeded else EXIT_NO_ANSWER
 
 

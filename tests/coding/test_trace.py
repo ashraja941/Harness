@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from pathlib import Path
 
 from harness.agent.agent import Agent
@@ -7,7 +7,7 @@ from harness.ai.errors import ErrorInfo
 from harness.ai.events import ResponseFailed
 from harness.ai.messages import AssistantMessage, TextBlock
 from harness.ai.providers.fake import FakeProvider
-from harness.frontends.trace import TraceRecord, TraceRecorder
+from harness.coding.trace import TraceRecord, TraceRecorder
 
 
 def create_clock(*times: float) -> Callable[[], float]:
@@ -40,7 +40,7 @@ async def test_events_pass_through_unchanged() -> None:
 
 
 async def test_each_event_gets_the_time_since_the_start() -> None:
-    async def two_events() -> AsyncIterator[AgentEvent]:
+    async def two_events() -> AsyncGenerator[AgentEvent, None]:
         yield RunStarted()
         yield RunFinished(reason="done", turns=1)
 

@@ -13,7 +13,7 @@ is not a copy of any of them.
 ```text
 frontends   terminal app, print                     shows events, sends commands
    |  commands down                                 ^ events up
-coding      the coding agent: file tools, settings
+coding      CodingSession: file tools, settings, traces
 agent       the loop, agent events, tool execution
 ai          messages, tool specs, provider events, model adapters
 ```

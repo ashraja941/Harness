@@ -8,7 +8,7 @@ This file only connects the parts. Each part has its own file.
 """
 
 import os
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from pathlib import Path
 from typing import Self
 
@@ -20,6 +20,7 @@ from harness.ai.provider import Provider
 from harness.ai.providers.openai import OpenAIProvider
 from harness.coding.read import create_read_tool
 from harness.coding.settings import Settings, load_settings, user_settings_path
+from harness.coding.trace import TraceRecorder
 
 SYSTEM = "You are a coding agent."
 KEY_NAME = "OPENAI_API_KEY"
@@ -54,6 +55,7 @@ class CodingSession:
             effort=settings.effort,
             retry=settings.retry,
         )
+        self._trace = TraceRecorder()
 
     @classmethod
     def create(
@@ -84,13 +86,18 @@ class CodingSession:
         """Every message so far."""
         return self._agent.history
 
-    def run(self, prompt: str) -> AsyncIterator[AgentEvent]:
+    @property
+    def trace(self) -> TraceRecorder:
+        """Every event so far, with its time. The application decides if it is saved."""
+        return self._trace
+
+    def run(self, prompt: str) -> AsyncGenerator[AgentEvent, None]:
         """Work on a prompt until the agent stops, reporting everything it does.
 
         Read the events to the end: the work only moves forward as they are read. Until
         they end, the session is busy and refuses another run.
         """
-        return self._agent.run(prompt)
+        return self._trace.watch(self._agent.run(prompt))
 
     def cancel(self) -> None:
         """Stop the run that is going, if there is one.

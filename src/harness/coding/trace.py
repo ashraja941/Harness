@@ -7,11 +7,12 @@ shows what happened and where the time went. Each line of the file is one record
     {"seconds": 0.001, "event": {"type": "message_added", "message": {...}}}
     {"seconds": 2.37,  "event": {"type": "tool_call_writing_started", ...}}
 
-This only listens to events, like any frontend, so it works with every provider.
+This only listens to events, so it works with every provider.
 """
 
 import time
-from collections.abc import AsyncIterable, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 from pathlib import Path
 
 from harness.agent.events import AgentEvent, RunFinished
@@ -39,13 +40,15 @@ class TraceRecorder:
         self.records: list[TraceRecord] = []
 
     async def watch(
-        self, events: AsyncIterable[AgentEvent]
-    ) -> AsyncIterator[AgentEvent]:
+        self, events: AsyncGenerator[AgentEvent, None]
+    ) -> AsyncGenerator[AgentEvent, None]:
         """Pass events on unchanged, recording each one as it goes by."""
-        async for event in events:
-            seconds = round(self._clock() - self._start, 6)
-            self.records.append(TraceRecord(seconds=seconds, event=event))
-            yield event
+        # If the reader stops early, end the run too, instead of leaving it open.
+        async with aclosing(events):
+            async for event in events:
+                seconds = round(self._clock() - self._start, 6)
+                self.records.append(TraceRecord(seconds=seconds, event=event))
+                yield event
 
     @property
     def failed(self) -> bool:

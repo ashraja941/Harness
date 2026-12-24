@@ -30,7 +30,6 @@ from harness.coding.session import CodingSession
 from harness.coding.settings import SettingsError
 from harness.frontends.settings_page import SettingsPage
 from harness.frontends.text import one_line, remove_controls
-from harness.frontends.trace import TraceRecorder
 from harness.frontends.transcript import Item, Transcript, describe_activity
 
 READY = "Ready"
@@ -84,14 +83,12 @@ class TerminalApp(App[None]):
     def __init__(
         self,
         session: CodingSession,
-        recorder: TraceRecorder,
         settings_path: Path,
         *,
         greeting: Sequence[str] = (),
     ) -> None:
         super().__init__()
         self._session = session
-        self._recorder = recorder
         self._settings_path = settings_path
         self._greeting = greeting
 
@@ -204,7 +201,7 @@ class TerminalApp(App[None]):
     async def _show_run(self, run: AsyncIterator[AgentEvent]) -> bool:
         """Show everything that happens after one prompt. True if it was answered."""
         answered = False
-        async for event in self._recorder.watch(run):
+        async for event in run:
             if not self._stopping and (activity := describe_activity(event)):
                 self._status.update(activity)
             await self._transcript.show(event)

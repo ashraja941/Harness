@@ -10,8 +10,8 @@ from harness.ai.errors import ErrorInfo
 from harness.ai.events import ResponseFailed
 from harness.ai.providers.fake import FakeProvider
 from harness.cli import main
+from harness.coding.trace import TraceRecord
 from harness.frontends.terminal import TerminalApp
-from harness.frontends.trace import TraceRecord
 
 
 def test_demo_shows_a_complete_run(
@@ -234,7 +234,7 @@ def test_without_a_prompt_a_conversation_opens(
     traces: int,
 ) -> None:
     def run_app(app: TerminalApp) -> None:
-        app._recorder.records.append(TraceRecord(seconds=0, event=RunStarted()))
+        app._session.trace.records.append(TraceRecord(seconds=0, event=RunStarted()))
         app._return_code = app_code
 
     monkeypatch.chdir(tmp_path)
@@ -244,3 +244,15 @@ def test_without_a_prompt_a_conversation_opens(
 
     assert main(flags) == exit_code
     assert len(list(tmp_path.glob("traces/*.jsonl"))) == traces
+
+
+def test_leaving_without_a_question_saves_no_empty_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(harness.cli, "_in_terminal", lambda: True)
+    monkeypatch.setattr(TerminalApp, "run", lambda app: None)
+
+    assert main(["--trace"]) == 0
+    assert not (tmp_path / "traces").exists()

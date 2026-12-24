@@ -1,5 +1,3 @@
-from collections.abc import AsyncGenerator
-
 import pytest
 from pydantic import JsonValue
 
@@ -131,7 +129,6 @@ async def test_can_run_again_after_the_events_were_left_early() -> None:
     agent = create_agent(FakeProvider([answer("Two.")]))
     first = agent.run("first")
     await anext(first)
-    assert isinstance(first, AsyncGenerator)
     await first.aclose()
 
     await finish(agent, "second")

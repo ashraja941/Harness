@@ -25,7 +25,6 @@ from harness.coding.session import CodingSession
 from harness.coding.settings import Settings
 from harness.frontends.settings_page import SettingsPage
 from harness.frontends.terminal import PromptBox, TerminalApp
-from harness.frontends.trace import TraceRecorder
 from harness.frontends.transcript import Item, Transcript
 
 FAILURE = ResponseFailed(
@@ -62,7 +61,7 @@ def create_app(
     settings_path: Path = Path("unused.json"),
 ) -> TerminalApp:
     session = CodingSession(folder, settings=Settings(), provider=provider)
-    return TerminalApp(session, TraceRecorder(), settings_path)
+    return TerminalApp(session, settings_path)
 
 
 async def ask(pilot: Pilot[None], text: str) -> None:
@@ -212,14 +211,13 @@ async def test_control_characters_and_markup_are_not_obeyed() -> None:
 
 async def test_leaving_stops_the_run_first() -> None:
     app = create_app(PausingProvider(reply("One and more")))
-    recorder = app._recorder
     async with app.run_test() as pilot:
         await ask(pilot, "first")
         await wait_until(pilot, lambda: "One" in shown(app))
         await pilot.press("ctrl+q")
         await wait_until(pilot, lambda: not app.is_running)
 
-    last = recorder.records[-1].event
+    last = app._session.trace.records[-1].event
     assert last.type == "run_finished" and last.reason == "cancelled"
     assert app.return_code == 0
 

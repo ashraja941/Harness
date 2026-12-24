@@ -1,7 +1,7 @@
 """The agent: remembers the conversation and starts runs."""
 
 import asyncio
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 
 from harness.agent.commands import Cancel
 from harness.agent.events import AgentEvent, MessageAdded
@@ -54,7 +54,7 @@ class Agent:
         """Every message so far. It only grows, through MessageAdded events."""
         return tuple(self._history)
 
-    def run(self, prompt: str) -> AsyncIterator[AgentEvent]:
+    def run(self, prompt: str) -> AsyncGenerator[AgentEvent, None]:
         """Work on a prompt until the agent stops, reporting everything it does.
 
         Read the events to the end: the work only moves forward as they are read. Until
@@ -69,7 +69,7 @@ class Agent:
         self._cancel = asyncio.Event()  # A new flag, so an old cancel cannot stop it.
         return self._work(prompt)
 
-    async def _work(self, prompt: str) -> AsyncIterator[AgentEvent]:
+    async def _work(self, prompt: str) -> AsyncGenerator[AgentEvent, None]:
         try:
             async for event in run_loop(
                 provider=self._provider,

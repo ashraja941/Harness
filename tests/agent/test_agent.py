@@ -1,3 +1,5 @@
+from collections.abc import AsyncGenerator
+
 import pytest
 from pydantic import JsonValue
 
@@ -103,6 +105,31 @@ async def test_only_one_run_at_a_time() -> None:
     assert agent.history == (UserMessage(content="first"), answer("One."))
 
 
+async def test_cancel_still_works_after_a_second_run_was_refused() -> None:
+    agent = create_agent(FakeProvider([answer("One.")]))
+    first = agent.run("first")
+    await anext(first)  # From here on, the first run holds its own cancel flag.
+
+    with pytest.raises(RuntimeError, match="already working"):
+        agent.run("second")
+    agent.cancel()
+
+    events = [event async for event in first]
+    assert events[-1] == RunFinished(reason="cancelled", turns=1)
+
+
+async def test_can_run_again_after_the_events_were_left_early() -> None:
+    agent = create_agent(FakeProvider([answer("Two.")]))
+    first = agent.run("first")
+    await anext(first)
+    assert isinstance(first, AsyncGenerator)
+    await first.aclose()
+
+    await finish(agent, "second")
+
+    assert agent.history == (UserMessage(content="second"), answer("Two."))
+
+
 async def test_can_run_again_after_a_failure() -> None:
     failure = ResponseFailed(
         error=ErrorInfo(kind="auth", message="Bad key", retryable=False)
@@ -137,6 +164,18 @@ async def test_a_cancelled_run_is_remembered_and_the_next_one_works() -> None:
         UserMessage(content="second"),
         answer("Back."),
     )
+
+
+async def test_cancel_works_before_the_first_event_is_read() -> None:
+    provider = FakeProvider([answer("One.")])
+    agent = create_agent(provider)
+
+    run = agent.run("first")
+    agent.cancel()
+    events = [event async for event in run]
+
+    assert events[-1] == RunFinished(reason="cancelled", turns=1)
+    assert answer("One.") not in agent.history
 
 
 async def test_cancel_when_nothing_is_running_is_ignored() -> None:

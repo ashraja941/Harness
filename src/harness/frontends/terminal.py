@@ -5,7 +5,8 @@ works in a Textual worker, which is an asyncio task beside the one that handles 
 That is why you can type while the agent works:
 
     keys    -> PromptBox -> on_prompt_box_submitted -> _start, or the waiting list
-    worker  -> _work -> agent.run(prompt) -> each event -> Transcript.show
+    _start  -> agent.run(prompt) -> its events, given to a worker
+    worker  -> _work -> each event -> Transcript.show
 
 The Agent keeps the conversation, and the app only draws its events.
 
@@ -14,7 +15,7 @@ Slow work belongs in a worker that waits with `await`, or in a thread.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from typing import ClassVar
 
@@ -25,7 +26,7 @@ from textual.message import Message
 from textual.widgets import Footer, Static, TextArea
 
 from harness.agent.agent import Agent
-from harness.agent.events import RunFinished
+from harness.agent.events import AgentEvent, RunFinished
 from harness.coding.settings import SettingsError
 from harness.frontends.settings_page import SettingsPage
 from harness.frontends.text import one_line, remove_controls
@@ -180,33 +181,31 @@ class TerminalApp(App[None]):
     def _start(self, prompt: str) -> None:
         self._busy = True
         self._stopping = False
-        self.run_worker(self._work(prompt))
+        # Not in the worker, which starts a little later: Escape has to work at once.
+        self.run_worker(self._work(self._agent.run(prompt)))
 
-    async def _work(self, prompt: str) -> None:
-        """Run a prompt, and then each message that was sent in the meantime."""
-        next_prompt: str | None = prompt
-        while next_prompt is not None:
-            answered = await self._run_prompt(next_prompt)
-            next_prompt = None
+    async def _work(self, run: AsyncIterator[AgentEvent]) -> None:
+        """Show a run, and then run each message that was sent in the meantime."""
+        next_run: AsyncIterator[AgentEvent] | None = run
+        while next_run is not None:
+            answered = await self._show_run(next_run)
+            next_run = None
             if self._leaving:
                 self.exit()
                 return
             if not answered or self._stopping:
                 self._return_waiting()
             elif self._waiting:
-                next_prompt = self._waiting.pop(0)
+                next_run = self._agent.run(self._waiting.pop(0))
             self._show_waiting()
         self._busy = False
         self._status.update(READY)
 
-    async def _run_prompt(self, prompt: str) -> bool:
+    async def _show_run(self, run: AsyncIterator[AgentEvent]) -> bool:
         """Show everything that happens after one prompt. True if it was answered."""
         answered = False
-        async for event in self._recorder.watch(self._agent.run(prompt)):
-            # Until ASH-51: Agent.cancel does nothing before the run has really begun.
-            if self._stopping:
-                self._agent.cancel()
-            elif activity := describe_activity(event):
+        async for event in self._recorder.watch(run):
+            if not self._stopping and (activity := describe_activity(event)):
                 self._status.update(activity)
             await self._transcript.show(event)
             if isinstance(event, RunFinished):

@@ -184,6 +184,17 @@ async def test_escape_stops_the_run_and_returns_waiting_messages() -> None:
         ]
 
 
+async def test_stopping_before_the_run_has_begun() -> None:
+    app = create_app(FakeProvider([reply("One")]))
+    async with app.run_test() as pilot:
+        # Nothing is awaited in between, so the worker has not started yet.
+        app._start("first")
+        app.action_stop()
+        await wait_until(pilot, lambda: status(app) == "Ready")
+
+        assert shown(app) == ["first", "Stopped."]
+
+
 async def test_a_failure_is_explained_and_the_conversation_goes_on() -> None:
     app = create_app(FakeProvider([FAILURE, reply("Two")]))
     async with app.run_test() as pilot:

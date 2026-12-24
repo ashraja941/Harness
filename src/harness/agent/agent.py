@@ -49,16 +49,22 @@ class Agent:
         """Every message so far. It only grows, through MessageAdded events."""
         return tuple(self._history)
 
-    async def run(self, prompt: str) -> AsyncIterator[AgentEvent]:
+    def run(self, prompt: str) -> AsyncIterator[AgentEvent]:
         """Work on a prompt until the agent stops, reporting everything it does.
 
-        Read the events to the end: the work only moves forward as they are read.
+        Read the events to the end: the work only moves forward as they are read. Until
+        they end, the agent is busy and refuses another run, even if none was read.
         """
         if self._running:
             raise RuntimeError("The agent is already working on a prompt")
 
+        # Not in `_work`, which only begins when the first event is read. `cancel` has
+        # to work before that.
         self._running = True
         self._cancel = asyncio.Event()  # A new flag, so an old cancel cannot stop it.
+        return self._work(prompt)
+
+    async def _work(self, prompt: str) -> AsyncIterator[AgentEvent]:
         try:
             async for event in run_loop(
                 provider=self._provider,

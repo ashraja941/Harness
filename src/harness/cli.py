@@ -4,16 +4,13 @@ import argparse
 import asyncio
 import gc
 import io
-import os
 import sys
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
-from harness.agent.agent import Agent
 from harness.ai.errors import InvalidKeyError
-from harness.ai.providers.openai import OpenAIProvider
-from harness.coding.read import create_read_tool
+from harness.coding.session import CodingSession, MissingKeyError
 from harness.coding.settings import (
     SettingsError,
     apply_overrides,
@@ -23,8 +20,6 @@ from harness.coding.settings import (
 from harness.demo import PROMPT, create_demo_provider
 from harness.frontends.print_events import print_events
 from harness.frontends.trace import TraceRecorder
-
-SYSTEM = "You are a coding agent."
 
 # Exit codes, following the usual Unix habits. Scripts only learn whether it worked;
 # what went wrong is in the output and the trace.
@@ -97,45 +92,31 @@ def main(arguments: Sequence[str] | None = None) -> int:
     folder = Path.cwd()
 
     if options.demo:
-        agent = Agent(
+        session = CodingSession(
+            folder,
+            settings=settings.model_copy(update={"model": "scripted"}),
             provider=create_demo_provider(),
-            model="scripted",
-            system=SYSTEM,
-            tools=[create_read_tool(folder)],
-            max_turns=settings.max_turns,
-            retry=settings.retry,
         )
-        return _run(agent, PROMPT, folder, trace=options.trace)
+        return _run(session, PROMPT, folder, trace=options.trace)
     if options.prompt is None and not _in_terminal():
         parser.print_help()
         return EXIT_OK
 
-    _load_env_file(folder / ".env")
-    api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
-        print("Set OPENAI_API_KEY, or put it in a .env file in this folder.")
-        return EXIT_USAGE
     try:
-        provider = OpenAIProvider(api_key)
+        session = CodingSession.create(folder, settings=settings)
+    except MissingKeyError as error:
+        print(error)
+        return EXIT_USAGE
     except InvalidKeyError as error:
         print(f"{error} It comes from OPENAI_API_KEY.")
         return EXIT_USAGE
-    agent = Agent(
-        provider=provider,
-        model=settings.model,
-        system=SYSTEM,
-        tools=[create_read_tool(folder)],
-        max_turns=settings.max_turns,
-        effort=settings.effort,
-        retry=settings.retry,
-    )
     if options.prompt is None:
-        return _converse(agent, folder, warnings, trace=options.trace)
-    return _run(agent, options.prompt, folder, trace=options.trace)
+        return _converse(session, folder, warnings, trace=options.trace)
+    return _run(session, options.prompt, folder, trace=options.trace)
 
 
 def _converse(
-    agent: Agent, folder: Path, warnings: Sequence[str], *, trace: bool
+    session: CodingSession, folder: Path, warnings: Sequence[str], *, trace: bool
 ) -> int:
     """Open the full-screen app until the user leaves, and save a trace if needed.
 
@@ -150,7 +131,7 @@ def _converse(
     gc.freeze()
 
     recorder = TraceRecorder()
-    app = TerminalApp(agent, recorder, user_settings_path(), greeting=warnings)
+    app = TerminalApp(session, recorder, user_settings_path(), greeting=warnings)
     crashed = True
     try:
         app.run()
@@ -162,7 +143,7 @@ def _converse(
     return EXIT_NO_ANSWER if crashed else EXIT_OK
 
 
-def _run(agent: Agent, prompt: str, folder: Path, *, trace: bool) -> int:
+def _run(session: CodingSession, prompt: str, folder: Path, *, trace: bool) -> int:
     """Run one prompt, printing its events, and save a trace if one is needed.
 
     A trace is saved when asked for, when a run failed, when our own code crashed or
@@ -172,7 +153,7 @@ def _run(agent: Agent, prompt: str, folder: Path, *, trace: bool) -> int:
     recorder = TraceRecorder()
     crashed = True
     try:
-        succeeded = asyncio.run(print_events(recorder.watch(agent.run(prompt))))
+        succeeded = asyncio.run(print_events(recorder.watch(session.run(prompt))))
         crashed = False
     except KeyboardInterrupt:
         # Asked for, so not shown as a crash. The trace is still saved below.
@@ -193,22 +174,6 @@ def _save_trace(recorder: TraceRecorder, folder: Path) -> None:
 def _in_terminal() -> bool:
     """False if input or output is a file or a pipe, where no app can be shown."""
     return sys.stdin.isatty() and sys.stdout.isatty()
-
-
-def _load_env_file(path: Path) -> None:
-    """Copy `NAME=value` lines from a .env file into the environment.
-
-    A variable that is already set wins, so the file never overrides the shell.
-    Blank lines, lines starting with # and lines without = are skipped.
-    """
-    if not path.is_file():
-        return
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        name, value = line.split("=", 1)
-        os.environ.setdefault(name.strip(), value.strip().strip("\"'"))
 
 
 def _use_utf8_output() -> None:

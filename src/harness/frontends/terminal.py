@@ -5,10 +5,10 @@ works in a Textual worker, which is an asyncio task beside the one that handles 
 That is why you can type while the agent works:
 
     keys    -> PromptBox -> on_prompt_box_submitted -> _start, or the waiting list
-    _start  -> agent.run(prompt) -> its events, given to a worker
+    _start  -> session.run(prompt) -> its events, given to a worker
     worker  -> _work -> each event -> Transcript.show
 
-The Agent keeps the conversation, and the app only draws its events.
+The CodingSession keeps the conversation, and the app only draws its events.
 
 To stay quick, nothing here may take long: while one method works, no key is handled.
 Slow work belongs in a worker that waits with `await`, or in a thread.
@@ -25,8 +25,8 @@ from textual.binding import Binding, BindingType
 from textual.message import Message
 from textual.widgets import Footer, Static, TextArea
 
-from harness.agent.agent import Agent
 from harness.agent.events import AgentEvent, RunFinished
+from harness.coding.session import CodingSession
 from harness.coding.settings import SettingsError
 from harness.frontends.settings_page import SettingsPage
 from harness.frontends.text import one_line, remove_controls
@@ -83,14 +83,14 @@ class TerminalApp(App[None]):
 
     def __init__(
         self,
-        agent: Agent,
+        session: CodingSession,
         recorder: TraceRecorder,
         settings_path: Path,
         *,
         greeting: Sequence[str] = (),
     ) -> None:
         super().__init__()
-        self._agent = agent
+        self._session = session
         self._recorder = recorder
         self._settings_path = settings_path
         self._greeting = greeting
@@ -148,7 +148,7 @@ class TerminalApp(App[None]):
         if self._busy:
             self._stopping = True
             self._status.update("Stopping...")
-            self._agent.cancel()
+            self._session.cancel()
 
     async def action_quit(self) -> None:
         """Leave, after stopping a run that is going. Asking twice leaves at once."""
@@ -182,7 +182,7 @@ class TerminalApp(App[None]):
         self._busy = True
         self._stopping = False
         # Not in the worker, which starts a little later: Escape has to work at once.
-        self.run_worker(self._work(self._agent.run(prompt)))
+        self.run_worker(self._work(self._session.run(prompt)))
 
     async def _work(self, run: AsyncIterator[AgentEvent]) -> None:
         """Show a run, and then run each message that was sent in the meantime."""
@@ -196,7 +196,7 @@ class TerminalApp(App[None]):
             if not answered or self._stopping:
                 self._return_waiting()
             elif self._waiting:
-                next_run = self._agent.run(self._waiting.pop(0))
+                next_run = self._session.run(self._waiting.pop(0))
             self._show_waiting()
         self._busy = False
         self._status.update(READY)

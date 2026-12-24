@@ -32,6 +32,11 @@ class Agent:
         max_output_tokens: int | None = None,
         retry: RetryPolicy = DEFAULT_RETRY,
     ) -> None:
+        names = [tool.spec.name for tool in tools]
+        for name in names:
+            if names.count(name) > 1:
+                raise ValueError(f"There are two tools with the name {name!r}")
+
         self._provider = provider
         self._model = model
         self._system = system

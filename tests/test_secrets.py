@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
-import harness.cli
+import harness.coding.session
 from harness.ai.providers.openai import OpenAIProvider
 from harness.cli import main
 
@@ -99,7 +99,7 @@ def run_command(
     def run(key: str, server: Any) -> int:
         monkeypatch.setenv("OPENAI_API_KEY", key)
         monkeypatch.setattr(
-            harness.cli,
+            harness.coding.session,
             "OpenAIProvider",
             lambda key: OpenAIProvider(key, transport=httpx.MockTransport(server)),
         )

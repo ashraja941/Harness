@@ -5,14 +5,11 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import pytest
-from pydantic import JsonValue
 from textual.await_complete import AwaitComplete
 from textual.events import Key
 from textual.pilot import Pilot
 from textual.widgets import Markdown, Static
 
-from harness.agent.agent import Agent
-from harness.agent.tools import Tool
 from harness.ai.errors import ErrorInfo
 from harness.ai.events import ProviderEvent, ResponseFailed, ResponseOutcome
 from harness.ai.messages import (
@@ -24,7 +21,8 @@ from harness.ai.messages import (
 )
 from harness.ai.provider import ModelRequest
 from harness.ai.providers.fake import FakeProvider
-from harness.ai.tools import ToolSpec
+from harness.coding.session import CodingSession
+from harness.coding.settings import Settings
 from harness.frontends.settings_page import SettingsPage
 from harness.frontends.terminal import PromptBox, TerminalApp
 from harness.frontends.trace import TraceRecorder
@@ -58,10 +56,13 @@ def reply(text: str) -> AssistantMessage:
 
 
 def create_app(
-    provider: FakeProvider, *tools: Tool, settings_path: Path = Path("unused.json")
+    provider: FakeProvider,
+    *,
+    folder: Path = Path("unused"),
+    settings_path: Path = Path("unused.json"),
 ) -> TerminalApp:
-    agent = Agent(provider=provider, model="scripted", system="", tools=tools)
-    return TerminalApp(agent, TraceRecorder(), settings_path)
+    session = CodingSession(folder, settings=Settings(), provider=provider)
+    return TerminalApp(session, TraceRecorder(), settings_path)
 
 
 async def ask(pilot: Pilot[None], text: str) -> None:
@@ -114,14 +115,8 @@ async def test_a_second_question_includes_the_first() -> None:
     assert len(provider.requests[-1].messages) == 3  # first, One, second
 
 
-async def test_thinking_and_tools_get_one_line_each() -> None:
-    async def read(arguments: dict[str, JsonValue]) -> str:
-        return "a\nb"
-
-    tool = Tool(
-        spec=ToolSpec(name="read", description="", parameters={"type": "object"}),
-        run=read,
-    )
+async def test_thinking_and_tools_get_one_line_each(tmp_path: Path) -> None:
+    (tmp_path / "a.md").write_text("a\nb")
     asks_for_tools = AssistantMessage(
         provider="fake",
         model="scripted",
@@ -131,7 +126,7 @@ async def test_thinking_and_tools_get_one_line_each() -> None:
             ToolCallBlock(id="2", name="nope", arguments={}),
         ),
     )
-    app = create_app(FakeProvider([asks_for_tools, reply("Done")]), tool)
+    app = create_app(FakeProvider([asks_for_tools, reply("Done")]), folder=tmp_path)
     async with app.run_test() as pilot:
         await ask(pilot, "go")
         await wait_until(pilot, lambda: "Done" in shown(app))

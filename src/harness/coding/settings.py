@@ -5,7 +5,8 @@ a default, limits and a description, and a settings page can build its form from
 `Settings.model_json_schema()`.
 
 The lower layers never read settings: they are handed plain values. The API key is
-never a setting. It stays in the environment, so a settings file is safe to share.
+never a setting. It stays in the environment or in `.env`, so a settings file is safe to
+share.
 """
 
 import json

@@ -47,6 +47,15 @@ async def finish(agent: Agent, prompt: str) -> None:
         pass
 
 
+def test_two_tools_cannot_have_the_same_name() -> None:
+    async def run(arguments: dict[str, JsonValue]) -> str:
+        return ""
+
+    tool = Tool(spec=ToolSpec(name="read", description="", parameters={}), run=run)
+    with pytest.raises(ValueError, match="'read'"):
+        Agent(provider=FakeProvider([]), model="fake", system="", tools=[tool, tool])
+
+
 async def test_second_run_remembers_the_first() -> None:
     provider = FakeProvider([answer("One."), answer("Two.")])
     agent = create_agent(provider)

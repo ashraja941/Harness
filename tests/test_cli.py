@@ -1,15 +1,15 @@
-import os
 from collections.abc import AsyncIterable
 from pathlib import Path
 
 import pytest
 
 import harness.cli
+import harness.coding.session
 from harness.agent.events import AgentEvent, RunStarted
 from harness.ai.errors import ErrorInfo
 from harness.ai.events import ResponseFailed
 from harness.ai.providers.fake import FakeProvider
-from harness.cli import _load_env_file, main
+from harness.cli import main
 from harness.frontends.terminal import TerminalApp
 from harness.frontends.trace import TraceRecord
 
@@ -45,24 +45,6 @@ def test_a_prompt_needs_an_api_key(
 
     assert main(["hello"]) == 2
     assert "OPENAI_API_KEY" in capsys.readouterr().out
-
-
-def test_env_file_sets_missing_variables_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    env_file = tmp_path / ".env"
-    env_file.write_text(
-        "# a comment\n\nHARNESS_A=from file\nHARNESS_B='quoted'\n", encoding="utf-8"
-    )
-    monkeypatch.setenv("HARNESS_A", "from shell")
-    # Set, then removed, so that monkeypatch also removes it after the test.
-    monkeypatch.setenv("HARNESS_B", "")
-    monkeypatch.delenv("HARNESS_B")
-
-    _load_env_file(env_file)
-
-    assert os.environ["HARNESS_A"] == "from shell"
-    assert os.environ["HARNESS_B"] == "quoted"
 
 
 def saved_traces(folder: Path) -> list[list[TraceRecord]]:
@@ -179,7 +161,7 @@ def agent_options(
     def record_agent(**options: object) -> None:
         made.update(options)
 
-    monkeypatch.setattr(harness.cli, "Agent", record_agent)
+    monkeypatch.setattr(harness.coding.session, "Agent", record_agent)
     monkeypatch.setattr(harness.cli, "_run", lambda *args, **kwargs: 0)
     assert main([*flags, "hello"]) == 0
     return made

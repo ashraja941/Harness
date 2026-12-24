@@ -63,14 +63,15 @@ that the model is thinking.
 ## Who sends what
 
 ```text
-ai  --ProviderEvent-->  agent loop  --AgentEvent-->  frontend
-                        agent       <--AgentCommand--  frontend
+ai  --ProviderEvent-->  agent loop  --AgentEvent-->  CodingSession  -->  frontend
+                        agent       <--run, cancel--  CodingSession  <--  frontend
 ```
 
-Events go up and commands come down, and both are plain data. There are two commands,
-in `src/harness/agent/commands.py`: `Prompt`, which starts a run, and `Cancel`, which
-stops the one that is going. A cancelled run still finishes everything it started, and
-ends with `RunFinished` with reason `cancelled`.
+Events go up and commands come down. A frontend calls the methods of `CodingSession`.
+Commands also exist as plain data, for when a server needs them. There are two, in
+`src/harness/agent/commands.py`: `Prompt`, which starts a run, and `Cancel`, which stops
+the one that is going. A cancelled run still finishes everything it started, and ends with
+`RunFinished` with reason `cancelled`.
 
 A frontend never talks to the `ai` layer. The loop receives each provider event and
 decides what to do with it:
@@ -106,8 +107,7 @@ RunFinished                          reason=failed, turns=1, the same error
 
 ## A run that is cancelled
 
-The frontend calls `agent.cancel()`, or `agent.send(Cancel())`, while the model is
-writing text, and keeps reading the events. As after a failure, everything closes from
+The frontend calls `session.cancel()` while the model is writing text, and keeps reading the events. As after a failure, everything closes from
 the inside out, but `RequestFinished` says `cancelled` and has no error or usage.
 
 ```text

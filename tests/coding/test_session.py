@@ -1,0 +1,214 @@
+"""The session, used the way an application uses it: only through CodingSession."""
+
+import os
+from pathlib import Path
+
+import pytest
+
+import harness.coding.session
+from harness.agent.events import RunFinished
+from harness.agent.retry import RetryPolicy
+from harness.agent.tools import Tool, create_tool
+from harness.ai.base import DataModel
+from harness.ai.errors import ErrorInfo, InvalidKeyError
+from harness.ai.events import ResponseFailed
+from harness.ai.messages import (
+    AssistantBlock,
+    AssistantMessage,
+    TextBlock,
+    ToolCallBlock,
+    ToolResultMessage,
+    UserMessage,
+)
+from harness.ai.providers.fake import FakeProvider
+from harness.coding.session import CodingSession, MissingKeyError
+from harness.coding.settings import Settings, SettingsError
+
+
+def reply(*blocks: AssistantBlock) -> AssistantMessage:
+    return AssistantMessage(provider="fake", model="fake", content=blocks)
+
+
+class NoArguments(DataModel):
+    pass
+
+
+def create_ping_tool(name: str = "ping") -> Tool:
+    async def ping(arguments: NoArguments) -> str:
+        return "pong"
+
+    return create_tool(name=name, description="", arguments=NoArguments, run=ping)
+
+
+@pytest.fixture
+def keys_used(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Every key that a provider was created with. No real provider is created."""
+    keys: list[str] = []
+
+    def create_provider(key: str) -> FakeProvider:
+        keys.append(key)
+        return FakeProvider([])
+
+    monkeypatch.setattr(harness.coding.session, "OpenAIProvider", create_provider)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    return keys
+
+
+async def test_a_script_can_ask_twice(tmp_path: Path) -> None:
+    provider = FakeProvider([reply(TextBlock(text="1")), reply(TextBlock(text="2"))])
+    session = CodingSession.create(tmp_path, provider=provider)
+
+    for prompt in ("first", "second"):
+        events = [event async for event in session.run(prompt)]
+        assert events[-1] == RunFinished(reason="done", turns=1)
+
+    assert session.history == (
+        UserMessage(content="first"),
+        reply(TextBlock(text="1")),
+        UserMessage(content="second"),
+        reply(TextBlock(text="2")),
+    )
+
+
+async def test_cancel_stops_the_run(tmp_path: Path) -> None:
+    provider = FakeProvider([reply(TextBlock(text="1"))])
+    session = CodingSession.create(tmp_path, provider=provider)
+
+    run = session.run("first")
+    session.cancel()
+
+    assert [event async for event in run][-1] == RunFinished(
+        reason="cancelled", turns=1
+    )
+
+
+async def test_built_in_and_extra_tools_both_work(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("inside")
+    calls = reply(
+        ToolCallBlock(id="1", name="read", arguments={"path": "a.txt"}),
+        ToolCallBlock(id="2", name="ping", arguments={}),
+    )
+    provider = FakeProvider([calls, reply(TextBlock(text="Done"))])
+    session = CodingSession.create(
+        tmp_path, provider=provider, tools=[create_ping_tool()]
+    )
+
+    async for _ in session.run("go"):
+        pass
+
+    results = [m.content for m in session.history if isinstance(m, ToolResultMessage)]
+    assert results == ["inside", "pong"]
+    assert [tool.name for tool in provider.requests[0].tools] == ["read", "ping"]
+
+
+def test_an_extra_tool_cannot_take_the_name_of_a_built_in_one(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="'read'"):
+        CodingSession.create(
+            tmp_path, provider=FakeProvider([]), tools=[create_ping_tool("read")]
+        )
+
+
+async def test_the_settings_file_is_used_unless_settings_are_given(
+    home: Path, tmp_path: Path
+) -> None:
+    (home / ".harness").mkdir()
+    (home / ".harness" / "settings.json").write_text(
+        '{"model": "from-file", "effort": "high"}'
+    )
+    from_file = FakeProvider([reply(TextBlock(text="1"))])
+    given = FakeProvider([reply(TextBlock(text="1"))])
+
+    async for _ in CodingSession.create(tmp_path, provider=from_file).run("go"):
+        pass
+    async for _ in CodingSession.create(
+        tmp_path, settings=Settings(model="given"), provider=given
+    ).run("go"):
+        pass
+
+    assert from_file.requests[0].model == "from-file"
+    assert from_file.requests[0].effort == "high"
+    assert given.requests[0].model == "given"
+    assert given.requests[0].effort is None
+
+
+async def test_the_retry_settings_are_used(tmp_path: Path) -> None:
+    failure = ResponseFailed(
+        error=ErrorInfo(kind="overloaded", message="Busy", retryable=True)
+    )
+    provider = FakeProvider([failure, reply(TextBlock(text="Too late"))])
+    settings = Settings(retry=RetryPolicy(max_retries=0))
+    session = CodingSession(tmp_path, settings=settings, provider=provider)
+
+    async for _ in session.run("go"):
+        pass
+
+    assert len(provider.requests) == 1
+
+
+def test_a_bad_settings_file_is_an_error(home: Path, tmp_path: Path) -> None:
+    (home / ".harness").mkdir()
+    (home / ".harness" / "settings.json").write_text('{"max_turns": 0}')
+
+    with pytest.raises(SettingsError):
+        CodingSession.create(tmp_path, provider=FakeProvider([]))
+
+
+def test_the_key_comes_from_the_env_file_and_stays_out_of_the_environment(
+    tmp_path: Path, keys_used: list[str]
+) -> None:
+    (tmp_path / ".env").write_text(
+        "# a comment\n\nOTHER=x\nOPENAI_API_KEY = 'from-file'\nOPENAI_API_KEY=second\n"
+    )
+    before = dict(os.environ)
+
+    CodingSession.create(tmp_path)
+
+    assert keys_used == ["from-file"]
+    assert dict(os.environ) == before
+
+
+def test_the_environment_wins_over_the_env_file(
+    tmp_path: Path, keys_used: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=from-file")
+
+    monkeypatch.setenv("OPENAI_API_KEY", "from-shell")
+    CodingSession.create(tmp_path)
+
+    assert keys_used == ["from-shell"]
+
+
+def test_an_empty_variable_also_wins_over_the_env_file(
+    tmp_path: Path, keys_used: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=from-file")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+
+    with pytest.raises(MissingKeyError):
+        CodingSession.create(tmp_path)
+
+
+@pytest.mark.parametrize("env_file", [None, "", "OPENAI_API_KEY=", "OTHER=x"])
+def test_a_missing_key_is_an_error(
+    env_file: str | None, tmp_path: Path, keys_used: list[str]
+) -> None:
+    if env_file is not None:
+        (tmp_path / ".env").write_text(env_file)
+
+    with pytest.raises(MissingKeyError, match="OPENAI_API_KEY"):
+        CodingSession.create(tmp_path)
+
+
+def test_an_invalid_key_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk with spaces")
+
+    with pytest.raises(InvalidKeyError):
+        CodingSession.create(tmp_path)
+
+
+def test_no_key_is_needed_with_a_provider(tmp_path: Path, keys_used: list[str]) -> None:
+    CodingSession.create(tmp_path, provider=FakeProvider([]))
+
+    assert keys_used == []

@@ -72,8 +72,15 @@ use it together.
 
 ### Layers and commands
 
-- **Commands are methods** on the agent, such as `run` and `cancel`, and also exist as
-  data. Nothing runs in the background. A command queue waits until a server needs one.
+- **Commands are methods** on the session, such as `run` and `cancel`, and also exist as
+  data. Nothing runs in the background. A command queue waits until a server needs one,
+  and so does sending a command to the session as data.
+- **A session always builds its own agent.** Applications pass in settings, a provider
+  and extra tools, but never an `Agent`, so nothing that the session adds can be skipped.
+- **`CodingSession.create` finds what is left out,** in the user's files and environment.
+  The constructor only uses what it is given, for tests and for full control.
+- **The key in `.env` is never copied into the environment,** because the commands that
+  the agent runs would inherit it. Other lines in `.env` are ignored.
 - **Messages sent during a run belong in the agent layer,** as in Tau and Pi, because only
   the loop knows when one can be added. The terminal app holds them until steering is
   built.

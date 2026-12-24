@@ -1,0 +1,134 @@
+"""The coding agent for one folder, and everything an application needs to use it.
+
+    session = CodingSession.create(Path.cwd())
+    async for event in session.run("What does this project do?"):
+        ...
+
+This file only connects the parts. Each part has its own file.
+"""
+
+import os
+from collections.abc import AsyncIterator, Sequence
+from pathlib import Path
+from typing import Self
+
+from harness.agent.agent import Agent
+from harness.agent.events import AgentEvent
+from harness.agent.tools import Tool
+from harness.ai.messages import Message
+from harness.ai.provider import Provider
+from harness.ai.providers.openai import OpenAIProvider
+from harness.coding.read import create_read_tool
+from harness.coding.settings import Settings, load_settings, user_settings_path
+
+SYSTEM = "You are a coding agent."
+KEY_NAME = "OPENAI_API_KEY"
+
+
+class MissingKeyError(Exception):
+    """An API key is needed and there is none. The message says where to put it."""
+
+
+class CodingSession:
+    """One conversation with a coding agent that works in one folder.
+
+    Most applications want `create`, which finds the settings and the API key. The
+    constructor reads no files and no environment: it only uses what it is given.
+    """
+
+    def __init__(
+        self,
+        folder: Path,
+        *,
+        settings: Settings,
+        provider: Provider,
+        tools: Sequence[Tool] = (),
+    ) -> None:
+        """`tools` are added to the built-in ones, so their names must be different."""
+        self._agent = Agent(
+            provider=provider,
+            model=settings.model,
+            system=SYSTEM,
+            tools=[create_read_tool(folder), *tools],
+            max_turns=settings.max_turns,
+            effort=settings.effort,
+            retry=settings.retry,
+        )
+
+    @classmethod
+    def create(
+        cls,
+        folder: Path,
+        *,
+        settings: Settings | None = None,
+        provider: Provider | None = None,
+        tools: Sequence[Tool] = (),
+    ) -> Self:
+        """Create a session, and find the parts that are left out.
+
+        Without `settings`, the user's file is used, and unknown names in it are
+        ignored. To show those, call `load_settings` and pass the result. Raises
+        SettingsError if the file cannot be used.
+
+        Without `provider`, it is OpenAI, with the key from the environment or from
+        `.env` in the folder. Raises MissingKeyError or InvalidKeyError.
+        """
+        if settings is None:
+            settings, _ = load_settings(user_settings_path())
+        if provider is None:
+            provider = OpenAIProvider(_find_key(folder))
+        return cls(folder, settings=settings, provider=provider, tools=tools)
+
+    @property
+    def history(self) -> tuple[Message, ...]:
+        """Every message so far."""
+        return self._agent.history
+
+    def run(self, prompt: str) -> AsyncIterator[AgentEvent]:
+        """Work on a prompt until the agent stops, reporting everything it does.
+
+        Read the events to the end: the work only moves forward as they are read. Until
+        they end, the session is busy and refuses another run.
+        """
+        return self._agent.run(prompt)
+
+    def cancel(self) -> None:
+        """Stop the run that is going, if there is one.
+
+        This returns at once. Keep reading the events: the run still closes everything
+        it started, and ends with the reason `cancelled`.
+        """
+        self._agent.cancel()
+
+
+def _find_key(folder: Path) -> str:
+    """The API key from the environment, or else from `.env` in the folder.
+
+    The key from `.env` is not copied into the environment, because every program that
+    a tool starts would get it too.
+    """
+    key = os.environ.get(KEY_NAME)
+    if key is None:
+        key = _read_env_file(folder / ".env").get(KEY_NAME)
+    if not key:
+        raise MissingKeyError(
+            f"Set {KEY_NAME}, or put it in a .env file in the project folder."
+        )
+    return key
+
+
+def _read_env_file(path: Path) -> dict[str, str]:
+    """The `NAME=value` lines of a .env file. The first one wins if a name is repeated.
+
+    Blank lines, lines starting with # and lines without = are skipped.
+    """
+    values: dict[str, str] = {}
+    if not path.is_file():
+        return values
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        values.setdefault(name.strip(), value.strip().strip("\"'"))
+    return values

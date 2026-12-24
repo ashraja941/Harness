@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from harness.agent.agent import Agent
+from harness.ai.errors import InvalidKeyError
 from harness.ai.providers.openai import OpenAIProvider
 from harness.coding.read import create_read_tool
 from harness.coding.settings import (
@@ -36,7 +37,7 @@ EXIT_CODES_HELP = f"""\
 exit codes:
   {EXIT_OK}    the model gave a final answer, or you left the conversation
   {EXIT_NO_ANSWER}    no final answer: it failed, was cut off or hit the turn limit
-  {EXIT_USAGE}    used wrongly, nothing was sent: bad flags or settings, or no API key
+  {EXIT_USAGE}    used wrongly, nothing was sent: bad flags, settings or API key
   {EXIT_INTERRUPTED}  stopped with Ctrl+C"""
 
 
@@ -114,8 +115,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
     if not api_key:
         print("Set OPENAI_API_KEY, or put it in a .env file in this folder.")
         return EXIT_USAGE
+    try:
+        provider = OpenAIProvider(api_key)
+    except InvalidKeyError as error:
+        print(f"{error} It comes from OPENAI_API_KEY.")
+        return EXIT_USAGE
     agent = Agent(
-        provider=OpenAIProvider(api_key),
+        provider=provider,
         model=settings.model,
         system=SYSTEM,
         tools=[create_read_tool(folder)],

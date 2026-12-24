@@ -18,7 +18,7 @@ from typing import Any
 import httpx
 from pydantic import JsonValue
 
-from harness.ai.errors import ErrorInfo, ErrorKind
+from harness.ai.errors import ErrorInfo, ErrorKind, InvalidKeyError
 from harness.ai.events import (
     BlockStarted,
     ProviderEvent,
@@ -56,6 +56,9 @@ TIMEOUT = httpx.Timeout(10.0, read=300.0)
 class OpenAIProvider:
     """Streams responses from OpenAI.
 
+    Spaces and newlines around the key are removed. Raises InvalidKeyError if what is
+    left cannot be sent in a header.
+
     `transport` lets tests answer requests themselves instead of using the network.
     """
 
@@ -68,7 +71,7 @@ class OpenAIProvider:
         url: str = API_URL,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self._api_key = api_key
+        self._api_key = _clean_key(api_key)
         self._url = url
         self._transport = transport
 
@@ -124,10 +127,29 @@ class OpenAIProvider:
         It goes on to the screen and into traces, so the key must be taken out here.
         """
         update = dict(details)
-        if isinstance(outcome, ResponseFailed) and self._api_key:
-            message = outcome.error.message.replace(self._api_key, "[API key]")
+        if isinstance(outcome, ResponseFailed):
+            message = _hide_key(outcome.error.message, self._api_key)
             update["error"] = outcome.error.model_copy(update={"message": message})
         return outcome.model_copy(update=update)
+
+
+def _clean_key(key: str) -> str:
+    key = key.strip()
+    if not key:
+        raise InvalidKeyError("The OpenAI API key is empty.")
+    if not all("!" <= character <= "~" for character in key):
+        raise InvalidKeyError(
+            "The OpenAI API key has a space, a line break or another character that "
+            "cannot be in a key. Copy it again."
+        )
+    return key
+
+
+def _hide_key(text: str, key: str) -> str:
+    """Replace the key, also where Python or JSON escaped its quotes or backslashes."""
+    for form in (key, repr(key)[1:-1], json.dumps(key)[1:-1]):
+        text = text.replace(form, "[API key]")
+    return text
 
 
 # 1. Our request -> OpenAI's JSON

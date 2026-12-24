@@ -38,6 +38,11 @@ _HINTS: dict[ErrorKind, str] = {
 }
 
 
+class InvalidKeyError(ValueError):
+    """An API key that can never work, found before anything was sent. The message can
+    be shown to the user: it does not contain the key."""
+
+
 class ErrorInfo(DataModel):
     """Why a request failed, and whether trying again could help."""
 

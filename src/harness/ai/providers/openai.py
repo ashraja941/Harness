@@ -322,6 +322,8 @@ class StreamReader:
                         id=item["call_id"], name=item["name"], arguments=arguments
                     )
                 )
+            case _:
+                pass  # OpenAI may add new kinds of items. They must not break a reply.
         return [ending] if ending else []
 
     def _finish_response(self, response: dict[str, Any]) -> list[ProviderEvent]:

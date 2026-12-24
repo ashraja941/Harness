@@ -29,12 +29,36 @@ dev = [
 ]
 
 [tool.ruff.lint]
-# pycodestyle, pyflakes, import sorting, modern syntax, likely bugs, async mistakes
-extend-select = ["E", "F", "I", "UP", "B", "ASYNC"]
+extend-select = [
+    # pycodestyle, pyflakes, import sorting, modern syntax, likely bugs, async mistakes
+    "E", "F", "I", "UP", "B", "ASYNC",
+    # errors that are caught and hidden
+    "BLE", "S110", "S112",
+    # commented-out code, TODOs, and ignores that are too broad or not needed
+    "ERA", "FIX", "PGH", "RUF100",
+    # print, forbidden imports, functions with too many paths
+    "T20", "TID251", "C901",
+]
+
+[tool.ruff.lint.mccabe]
+# The most complex function today. Lower it when that one gets simpler.
+max-complexity = 17
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"httpx".msg = "Only ai/providers/ talks to a provider. Use Provider.stream."
+
+[tool.ruff.lint.per-file-ignores]
+"src/harness/ai/providers/*" = ["TID251"]
+"tests/*" = ["TID251"]
+"src/harness/cli.py" = ["T20"]
+"src/harness/frontends/print_events.py" = ["T20"]
+"scripts/*" = ["T20"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
+# Every case of a `match` must be handled, or skipped on purpose with `case _`.
+enable_error_code = ["exhaustive-match"]
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]

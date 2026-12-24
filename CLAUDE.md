@@ -24,6 +24,30 @@ full observability, and both shape the code from now on.
 - Add a dependency only in the commit that needs it.
 - Name functions that build something `create_...`, not `make_...`.
 
+## Workflow
+
+For each issue:
+
+1. **Plan.** Settle the open questions with the owner and write the answers in the issue.
+   Suggest an EGM review (`/egm`) for public API, saved files, security, and anything
+   that later issues build on. The owner approves the plan before any code.
+2. **Build** one small change. A bug starts with a test that fails on the old code.
+3. **Break it.** In a copy outside the repository, break the new behaviour in the ways
+   that matter. A test must fail each time; if none does, add one. Tell the owner only
+   when this found a problem: what was wrong, and what fixed it.
+4. **Check, then hand over** uncommitted.
+
+At the end of a milestone, before calling it finished:
+
+- Suggest `/code-review` on everything since the last milestone.
+- Run `/review-comments` on the same changes.
+- Break the milestone's most important behaviour, as above.
+- The owner decides what to fix now. The rest becomes Linear issues.
+
+When the owner corrects the same thing twice, or a new area starts, suggest a check that
+makes the mistake impossible: first a better design, then types, a lint rule, or a test.
+Prefer a ruff rule or a short test over a new tool. Prove that it catches the mistake.
+
 ## Docs
 
 - Give every fact one home: tasks and progress in Linear, how code works in the code,
@@ -66,14 +90,13 @@ the basic data flow works, do not optimize it. Add ideas to `docs/context-notes.
 
 ## Checks
 
-Run all of these before handing over a change:
+Run this before handing over a change. It checks formatting, lint rules, types and tests:
 
 ```text
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
-uv run mypy
+uv run python scripts/check.py
 ```
+
+In Claude Code, a hook also runs it before Claude finishes, if code changed.
 
 Tests use the fake provider. They must not need a network or an API key.
 

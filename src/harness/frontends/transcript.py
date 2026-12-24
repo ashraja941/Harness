@@ -140,6 +140,8 @@ class Transcript(VerticalScroll, can_focus=False):
             case RunFinished():
                 if ending := describe_ending(event):
                     await self.add(ending)
+            case _:
+                pass
 
     async def add(self, item: Item) -> None:
         """Add an item at the end, and its widget."""

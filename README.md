@@ -51,8 +51,6 @@ Requires [uv](https://docs.astral.sh/uv/).
 ```text
 uv sync
 uv run harness --demo
-uv run pytest
-uv run ruff check .
-uv run ruff format .
-uv run mypy
+uv run python scripts/check.py    # formatting, lint rules, types and tests
+uv run ruff format .              # fix the formatting
 ```

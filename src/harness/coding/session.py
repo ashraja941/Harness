@@ -18,8 +18,8 @@ from harness.agent.tools import Tool
 from harness.ai.messages import Message
 from harness.ai.provider import Provider
 from harness.ai.providers.openai import OpenAIProvider
-from harness.coding.read import create_read_tool
 from harness.coding.settings import Settings, load_settings, user_settings_path
+from harness.coding.tools.read import create_read_tool
 from harness.coding.trace import TraceRecorder
 
 SYSTEM = "You are a coding agent."

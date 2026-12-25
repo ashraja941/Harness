@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from harness.agent.tools import ToolError
-from harness.coding.read import MAX_BYTES, create_read_tool
+from harness.coding.tools.read import MAX_BYTES, create_read_tool
 
 
 @pytest.fixture

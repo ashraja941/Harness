@@ -94,6 +94,11 @@ use it together.
 - **Tools run one at a time,** in the order the model asked for them.
 - **The turn limit is 50** unless the settings say otherwise.
 
+### Tools
+
+- **`read` returns at most 2,000 lines or 50 KB,** as in Pi, Tau and opencode, and says how
+  to continue. It counts all the lines of the file, so the model knows how much is left.
+
 ### Cancelling
 
 - **A cancel is a flag** that the loop waits on together with its work. Cancelling the

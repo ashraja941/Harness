@@ -1,18 +1,27 @@
 import asyncio
+import codecs
 from pathlib import Path
+from typing import BinaryIO
 
 from pydantic import Field
 
 from harness.agent.tools import Tool, ToolError, create_tool
 from harness.ai.base import DataModel
 
-MAX_BYTES = 100_000
+# The most that one call returns, whichever comes first.
+MAX_LINES = 2000
+MAX_BYTES = 50 * 1024
+
+# How much to show of a line that is longer than MAX_BYTES.
+LONG_LINE_CHARACTERS = 2000
 
 
 class ReadArguments(DataModel):
     path: str = Field(
         description="Path to the file, relative to the project folder",
     )
+    offset: int = Field(default=1, ge=1, description="First line to return, from 1")
+    limit: int = Field(default=MAX_LINES, ge=1, description="How many lines to return")
 
 
 def create_read_tool(folder: Path) -> Tool:
@@ -21,39 +30,126 @@ def create_read_tool(folder: Path) -> Tool:
 
     async def read(arguments: ReadArguments) -> str:
         # Reading a file blocks, so do it in a thread and let other work continue.
-        return await asyncio.to_thread(_read_text, folder, arguments.path)
+        return await asyncio.to_thread(_read_text, folder, arguments)
 
     return create_tool(
         name="read",
-        description="Read a text file in the project. Returns the whole file.",
+        description=(
+            f"Read a text file in the project. Returns at most {MAX_LINES} lines or "
+            f"{MAX_BYTES // 1024} KB. If there is more, the last line says how to "
+            "continue."
+        ),
         arguments=ReadArguments,
         run=read,
     )
 
 
-def _read_text(folder: Path, requested: str) -> str:
+def _read_text(folder: Path, arguments: ReadArguments) -> str:
+    requested = arguments.path
     path = _find_allowed_path(folder, requested)
     try:
         if path.is_dir():
             raise ToolError(f"{requested} is a folder, not a file.")
         if not path.is_file():
             raise ToolError(f"{requested} does not exist.")
-        size = path.stat().st_size
-        if size > MAX_BYTES:
-            raise ToolError(
-                f"{requested} is too big to read: {size:,} bytes. "
-                f"The limit is {MAX_BYTES:,}."
-            )
-        # "utf-8-sig" also drops the invisible marker some Windows programs add.
-        text = path.read_text(encoding="utf-8-sig")
+        with path.open("rb") as file:
+            return _read_part(file, arguments)
     except UnicodeDecodeError as error:
         raise ToolError(f"{requested} is not a text file.") from error
     except OSError as error:
         raise ToolError(f"Could not read {requested}: {error.strerror}.") from error
 
+
+def _read_part(file: BinaryIO, arguments: ReadArguments) -> str:
+    """Return the lines that were asked for, and say how to continue if more follow.
+
+    The rest of the file is only counted, so even a huge file needs little memory.
+    """
+    first = arguments.offset
+    for skipped in range(first - 1):
+        if not _read_line(file):
+            raise _past_the_end(arguments, skipped)
+
+    lines, cut = _read_lines(file, min(arguments.limit, MAX_LINES))
+    last = first + len(lines) - 1
+    total = last + _count_lines(file)
+    if not lines and first > 1:
+        raise _past_the_end(arguments, last)
+
+    # A cut line can end halfway a character. This decoder leaves that character out.
+    text = codecs.getincrementaldecoder("utf-8")().decode(
+        b"".join(lines), final=not cut
+    )
     if "\0" in text:
-        raise ToolError(f"{requested} is not a text file.")
+        raise ToolError(f"{arguments.path} is not a text file.")
+    if first == 1:
+        text = text.removeprefix("\ufeff")  # A marker that some Windows programs add.
+    text = text.replace("\r\n", "\n")
+
+    notes = []
+    if cut:
+        text = text[:LONG_LINE_CHARACTERS] + "\n"
+        notes.append(
+            f"[Line {first} is too long. Only its first {LONG_LINE_CHARACTERS} "
+            "characters are shown.]"
+        )
+    if last < total:
+        notes.append(
+            f"[Lines {first}-{last} of {total}. Continue with offset={last + 1}.]"
+        )
+    if notes:
+        text += "\n" + "\n".join(notes)
     return text or "(The file is empty.)"
+
+
+def _past_the_end(arguments: ReadArguments, total: int) -> ToolError:
+    return ToolError(
+        f"{arguments.path} has no line {arguments.offset}. It has {total} in total."
+    )
+
+
+def _read_lines(file: BinaryIO, limit: int) -> tuple[list[bytes], bool]:
+    """Read whole lines until a limit is reached, and leave the file after the last one.
+
+    If the first line alone is over MAX_BYTES, return only the start of it, and True.
+    """
+    lines: list[bytes] = []
+    size = 0
+    while len(lines) < limit:
+        start = file.tell()
+        line = _read_line(file)
+        if not line:
+            break
+        size += len(line)
+        if size > MAX_BYTES:
+            if not lines:
+                return [line], True
+            file.seek(start)
+            break
+        lines.append(line)
+    return lines, False
+
+
+def _read_line(file: BinaryIO) -> bytes:
+    """Read one line, but keep only a little more than MAX_BYTES of it.
+
+    Empty at the end of the file.
+    """
+    line = rest = file.readline(MAX_BYTES + 1)
+    while rest and not rest.endswith(b"\n"):
+        rest = file.readline(MAX_BYTES + 1)
+    return line
+
+
+def _count_lines(file: BinaryIO) -> int:
+    """Count the lines from here to the end of the file."""
+    count = 0
+    block = b"\n"
+    while next_block := file.read(1024 * 1024):
+        block = next_block
+        count += block.count(b"\n")
+    # The last line may have no line break.
+    return count if block.endswith(b"\n") else count + 1
 
 
 def _find_allowed_path(folder: Path, requested: str) -> Path:

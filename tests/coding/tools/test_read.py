@@ -1,10 +1,16 @@
 import sys
+import tracemalloc
 from pathlib import Path
 
 import pytest
 
 from harness.agent.tools import ToolError
-from harness.coding.tools.read import MAX_BYTES, create_read_tool
+from harness.coding.tools.read import (
+    LONG_LINE_CHARACTERS,
+    MAX_BYTES,
+    MAX_LINES,
+    create_read_tool,
+)
 
 
 @pytest.fixture
@@ -18,13 +24,13 @@ def project(tmp_path: Path) -> Path:
     return folder
 
 
-async def read(project: Path, path: str) -> str:
-    return await create_read_tool(project).run({"path": path})
+async def read(project: Path, path: str, **part: int) -> str:
+    return await create_read_tool(project).run({"path": path, **part})
 
 
-async def refusal(project: Path, path: str) -> str:
+async def refusal(project: Path, path: str, **part: int) -> str:
     with pytest.raises(ToolError) as error:
-        await read(project, path)
+        await read(project, path, **part)
     return str(error.value)
 
 
@@ -86,10 +92,96 @@ async def test_refuses_other_windows_names_for_env_files(project: Path) -> None:
 async def test_explains_files_it_cannot_read(project: Path) -> None:
     (project / "image.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff")
     (project / "zeros.bin").write_bytes(b"\0\0\0")
-    (project / "big.txt").write_text("a" * (MAX_BYTES + 1), encoding="utf-8")
+    (project / "half.txt").write_bytes("caf\u00e9".encode()[:-1])
 
     assert await refusal(project, "nope.txt") == "nope.txt does not exist."
     assert await refusal(project, "src") == "src is a folder, not a file."
     assert await refusal(project, "image.png") == "image.png is not a text file."
     assert await refusal(project, "zeros.bin") == "zeros.bin is not a text file."
-    assert "too big to read: 100,001 bytes" in await refusal(project, "big.txt")
+    assert await refusal(project, "half.txt") == "half.txt is not a text file."
+
+
+async def test_reads_part_of_a_file(project: Path) -> None:
+    # The last line has no line break, and still counts.
+    (project / "five.txt").write_bytes(b"one\ntwo\r\nthree\nfour\nfive")
+
+    assert await read(project, "five.txt", limit=2) == (
+        "one\ntwo\n\n[Lines 1-2 of 5. Continue with offset=3.]"
+    )
+    assert await read(project, "five.txt", offset=2, limit=2) == (
+        "two\nthree\n\n[Lines 2-3 of 5. Continue with offset=4.]"
+    )
+    assert await read(project, "five.txt", offset=4) == "four\nfive"
+    assert await read(project, "five.txt", limit=5) == "one\ntwo\nthree\nfour\nfive"
+
+
+async def test_refuses_lines_that_do_not_exist(project: Path) -> None:
+    (project / "two.txt").write_text("one\ntwo\n", encoding="utf-8")
+    (project / "empty.txt").touch()
+
+    for offset in (3, 9):
+        assert await refusal(project, "two.txt", offset=offset) == (
+            f"two.txt has no line {offset}. It has 2 in total."
+        )
+    assert "has 0 in total" in await refusal(project, "empty.txt", offset=2)
+    assert "offset" in await refusal(project, "two.txt", offset=0)
+    assert "limit" in await refusal(project, "two.txt", limit=0)
+
+
+async def test_returns_at_most_the_maximum_number_of_lines(project: Path) -> None:
+    full = "x\n" * MAX_LINES
+    (project / "full.txt").write_text(full, encoding="utf-8")
+    (project / "over.txt").write_text(full + "last\n", encoding="utf-8")
+
+    note = f"\n[Lines 1-{MAX_LINES} of 2001. Continue with offset=2001.]"
+    assert await read(project, "full.txt") == full
+    assert await read(project, "over.txt") == full + note
+    assert await read(project, "over.txt", limit=MAX_LINES + 1) == full + note
+    assert await read(project, "over.txt", offset=2001) == "last\n"
+
+
+async def test_returns_at_most_the_maximum_size_in_whole_lines(project: Path) -> None:
+    half = "x" * (MAX_BYTES // 2 - 1) + "\n"
+    (project / "full.txt").write_bytes((half * 2).encode())
+    (project / "over.txt").write_bytes((half * 2 + "last\n").encode())
+
+    assert await read(project, "full.txt") == half * 2
+    assert await read(project, "over.txt") == (
+        half * 2 + "\n[Lines 1-2 of 3. Continue with offset=3.]"
+    )
+
+
+async def test_cuts_a_line_that_is_too_long(project: Path) -> None:
+    long = "a" + "€" * MAX_BYTES
+    with pytest.raises(UnicodeDecodeError):  # The bytes we keep end inside a "€".
+        long.encode()[: MAX_BYTES + 1].decode()
+    (project / "long.txt").write_bytes(f"short\n{long}\nlast".encode())
+    (project / "only.txt").write_bytes(long.encode())
+
+    start = long[:LONG_LINE_CHARACTERS] + "\n\n"
+    assert await read(project, "long.txt") == (
+        "short\n\n[Lines 1-1 of 3. Continue with offset=2.]"
+    )
+    assert await read(project, "long.txt", offset=2) == (
+        f"{start}[Line 2 is too long. Only its first 2000 characters are shown.]\n"
+        "[Lines 2-2 of 3. Continue with offset=3.]"
+    )
+    assert await read(project, "long.txt", offset=3) == "last"
+    assert await read(project, "only.txt") == (
+        f"{start}[Line 1 is too long. Only its first 2000 characters are shown.]"
+    )
+
+
+async def test_does_not_keep_a_huge_file_in_memory(project: Path) -> None:
+    size = 20_000_000
+    (project / "lines.txt").write_bytes(b"0123456789abcde\n" * (size // 16))
+    (project / "one_line.txt").write_bytes(b"x" * size)
+
+    tracemalloc.start()
+    try:
+        assert "of 1250000." in await read(project, "lines.txt")
+        await read(project, "one_line.txt")
+        _, most = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert most < size / 4

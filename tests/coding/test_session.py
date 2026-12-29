@@ -205,6 +205,19 @@ def test_the_key_comes_from_the_env_file_and_stays_out_of_the_environment(
     assert dict(os.environ) == before
 
 
+def test_an_env_file_from_a_windows_program(
+    tmp_path: Path, keys_used: list[str]
+) -> None:
+    text = "OPENAI_API_KEY=from-file"
+    (tmp_path / ".env").write_text(text, encoding="utf-8-sig")
+    CodingSession.create(tmp_path)
+    assert keys_used == ["from-file"]
+
+    (tmp_path / ".env").write_text(text, encoding="utf-16")
+    with pytest.raises(MissingKeyError, match="Save it as UTF-8"):
+        CodingSession.create(tmp_path)
+
+
 def test_the_environment_wins_over_the_env_file(
     tmp_path: Path, keys_used: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

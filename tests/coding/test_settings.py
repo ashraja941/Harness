@@ -77,6 +77,13 @@ def test_the_file_changes_only_the_settings_it_names(tmp_path: Path) -> None:
     assert warnings == []
 
 
+def test_a_file_from_a_windows_program_can_be_read(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text('{"max_turns": 5}', encoding="utf-8-sig")
+
+    assert load_settings(path) == (Settings(max_turns=5), [])
+
+
 def test_unknown_settings_are_ignored_with_a_warning(tmp_path: Path) -> None:
     path = write(
         tmp_path, '{"modle": "x", "max_turns": 5, "retry": {"max_retires": 9}}'

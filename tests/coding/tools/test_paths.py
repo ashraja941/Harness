@@ -1,9 +1,32 @@
+import os
+import sys
 from pathlib import Path
 
 import pytest
 
 from harness.agent.tools import ToolError
-from harness.coding.tools.paths import find_searchable_path, name_if_searchable
+from harness.coding.tools.paths import (
+    find_allowed_path,
+    find_searchable_path,
+    name_if_searchable,
+)
+
+
+def test_strange_paths_are_refused_and_are_not_a_crash(tmp_path: Path) -> None:
+    with pytest.raises(ToolError, match="not a usable path"):
+        find_allowed_path(tmp_path, "zero\0byte")
+    with pytest.raises(ToolError, match="does not exist"):
+        find_searchable_path(tmp_path, "x" * 300)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such files")
+def test_links_to_themselves_and_pipes_are_refused(tmp_path: Path) -> None:
+    (tmp_path / "loop").symlink_to("loop")
+    os.mkfifo(tmp_path / "pipe")
+
+    for name in ("loop", "pipe"):
+        with pytest.raises(ToolError):
+            find_searchable_path(tmp_path, name)
 
 
 def test_only_existing_paths_outside_git_can_be_searched(tmp_path: Path) -> None:

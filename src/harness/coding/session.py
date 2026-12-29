@@ -139,7 +139,13 @@ def _read_env_file(path: Path) -> dict[str, str]:
     values: dict[str, str] = {}
     if not path.is_file():
         return values
-    for line in path.read_text(encoding="utf-8").splitlines():
+    try:
+        text = path.read_text(encoding="utf-8-sig")  # Windows programs add a marker.
+    except (OSError, UnicodeDecodeError) as error:
+        raise MissingKeyError(
+            f"{path} cannot be read. Save it as UTF-8 text, or set {KEY_NAME}."
+        ) from error
+    for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue

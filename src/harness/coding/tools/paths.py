@@ -1,5 +1,6 @@
 """Which files the tools may open. Every tool that takes a path must ask here."""
 
+import os
 from pathlib import Path
 
 from harness.agent.tools import ToolError
@@ -12,7 +13,11 @@ def find_allowed_path(folder: Path, requested: str) -> Path:
     files may leave the computer. `folder` must already be resolved.
     """
     # resolve() follows ".." and links, so we check where the path really leads.
-    path = (folder / requested).resolve()
+    try:
+        path = (folder / requested).resolve()
+    except (OSError, RuntimeError, ValueError) as error:
+        # Such as a link that leads to itself, or a zero byte in the name.
+        raise ToolError(f"{requested!r} is not a usable path.") from error
     if not path.is_relative_to(folder):
         raise ToolError(f"{requested} is outside the project folder.")
     if _is_env_file(path):
@@ -21,11 +26,15 @@ def find_allowed_path(folder: Path, requested: str) -> Path:
 
 
 def find_searchable_path(folder: Path, requested: str) -> Path:
-    """The same, for tools that search: it must exist, and not be inside `.git`."""
+    """The same, for tools that search: a file or folder that is not inside `.git`.
+
+    Nothing else, because ripgrep would wait forever for a pipe to say something.
+    """
     path = find_allowed_path(folder, requested)
     if ".git" in (part.lower() for part in path.relative_to(folder).parts):
         raise ToolError(f"{requested} is inside .git, which cannot be searched.")
-    if not path.exists():
+    # Unlike the methods of Path, these return False for a name that is too long.
+    if not (os.path.isfile(path) or os.path.isdir(path)):
         raise ToolError(f"{requested} does not exist.")
     return path
 

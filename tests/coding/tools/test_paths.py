@@ -12,6 +12,19 @@ from harness.coding.tools.paths import (
 )
 
 
+@pytest.mark.parametrize(
+    "name", [".envrc", "prod.env", "server.PEM", "a.key", "id_rsa"]
+)
+def test_the_usual_files_with_secrets_are_refused(tmp_path: Path, name: str) -> None:
+    with pytest.raises(ToolError, match="may contain secrets"):
+        find_allowed_path(tmp_path, name)
+
+
+@pytest.mark.parametrize("name", ["env.py", "id_map.py", "id_rsa.pub", "keys.md"])
+def test_files_with_similar_names_are_allowed(tmp_path: Path, name: str) -> None:
+    assert find_allowed_path(tmp_path, name) == tmp_path / name
+
+
 def test_strange_paths_are_refused_and_are_not_a_crash(tmp_path: Path) -> None:
     with pytest.raises(ToolError, match="not a usable path"):
         find_allowed_path(tmp_path, "zero\0byte")

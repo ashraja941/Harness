@@ -5,6 +5,9 @@ from pathlib import Path
 
 from harness.agent.tools import ToolError
 
+SECRET_NAMES = {".envrc", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
+SECRET_ENDINGS = (".env", ".pem", ".key")
+
 
 def find_allowed_path(folder: Path, requested: str) -> Path:
     """Turn the model's path into a real one, or refuse it with a ToolError.
@@ -20,7 +23,7 @@ def find_allowed_path(folder: Path, requested: str) -> Path:
         raise ToolError(f"{requested!r} is not a usable path.") from error
     if not path.is_relative_to(folder):
         raise ToolError(f"{requested} is outside the project folder.")
-    if _is_env_file(path):
+    if _may_hold_secrets(path):
         raise ToolError(f"{requested} may contain secrets, so it cannot be read.")
     return path
 
@@ -51,7 +54,10 @@ def name_if_searchable(folder: Path, found: Path) -> str | None:
     return path.relative_to(folder).as_posix()
 
 
-def _is_env_file(path: Path) -> bool:
+def _may_hold_secrets(path: Path) -> bool:
+    """Judge a file by its name. This stops the usual ones, but no list is complete."""
     # On Windows, ".ENV", ".env." and ".env::$DATA" all open the same file as ".env".
     name = path.name.lower().split(":")[0].rstrip(". ")
-    return name == ".env" or (name.startswith(".env.") and name != ".env.example")
+    if name.startswith(".env."):
+        return name != ".env.example"
+    return name in SECRET_NAMES or name.endswith(SECRET_ENDINGS)

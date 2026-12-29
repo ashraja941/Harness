@@ -198,7 +198,7 @@ async def _take_turn(
         yield ToolStarted(call=call)
         result = None
         if not cancel.is_set():  # The frontend may cancel while it shows ToolStarted.
-            result = await wait_unless_cancelled(_run_tool(call, tools), cancel)
+            result = await _run_tool(call, tools, cancel)
         if result is None:
             result = _error_result(call, "Cancelled by the user.")
         yield ToolFinished(result=result)
@@ -272,9 +272,12 @@ async def _ask_model(
 
 
 async def _run_tool(
-    call: ToolCallBlock, tools: Mapping[str, Tool]
-) -> ToolResultMessage:
-    """Run one tool. Every problem becomes a result the model can read and react to."""
+    call: ToolCallBlock, tools: Mapping[str, Tool], cancel: asyncio.Event
+) -> ToolResultMessage | None:
+    """Run one tool. Every problem becomes a result the model can read and react to.
+
+    None if the user cancelled first.
+    """
     tool = tools.get(call.name)
     if tool is None:
         available = ", ".join(tools) or "none"
@@ -284,13 +287,19 @@ async def _run_tool(
 
     try:
         # A copy, so that a tool cannot change the arguments stored in the history.
-        content = await tool.run(copy.deepcopy(call.arguments))
+        work = tool.run(copy.deepcopy(call.arguments))
+        content = await wait_unless_cancelled(work, cancel)
+        if content is None and cancel.is_set():
+            return None
+        # Inside the `try`, because a tool can return something that is not text.
+        return ToolResultMessage.model_validate(
+            {"tool_call_id": call.id, "content": content}
+        )
     except ToolError as error:
         return _error_result(call, str(error))
     except Exception as error:
         logger.exception("The %s tool crashed", call.name)
         return _error_result(call, f"The tool crashed. {type(error).__name__}: {error}")
-    return ToolResultMessage(tool_call_id=call.id, content=content)
 
 
 def _error_result(call: ToolCallBlock, explanation: str) -> ToolResultMessage:

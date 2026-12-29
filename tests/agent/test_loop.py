@@ -76,9 +76,17 @@ async def crash(arguments: dict[str, JsonValue]) -> str:
     raise KeyError("oops")
 
 
+async def give_up(arguments: dict[str, JsonValue]) -> str:
+    raise asyncio.CancelledError
+
+
+async def no_text(arguments: dict[str, JsonValue]) -> str:
+    return None  # type: ignore[return-value]
+
+
 TOOLS = [
     Tool(spec=ToolSpec(name=run.__name__, description="", parameters={}), run=run)
-    for run in (read, missing, crash)
+    for run in (read, missing, crash, give_up, no_text)
 ]
 
 
@@ -194,7 +202,7 @@ async def test_each_request_contains_everything_so_far() -> None:
     assert first.messages == (earlier, PROMPT)
     assert second.messages == (earlier, PROMPT, reply(call()), result)
     assert first.system == "Be helpful."
-    assert [tool.name for tool in first.tools] == ["read", "missing", "crash"]
+    assert [tool.name for tool in first.tools] == [tool.spec.name for tool in TOOLS]
     # What was reported is exactly what was sent, plus the final answer.
     assert (earlier, *added(events)) == (*second.messages, ANSWER)
 
@@ -234,7 +242,9 @@ async def test_request_details_are_passed_on() -> None:
     [
         ("missing", "No such file. Try list_files."),
         ("crash", "The tool crashed. KeyError: 'oops'"),
-        ("raed", "no tool named 'raed'. Available tools: read, missing, crash."),
+        ("give_up", "The tool crashed. RuntimeError: It was cancelled from the inside"),
+        ("no_text", "The tool crashed. ValidationError"),
+        ("raed", "no tool named 'raed'. Available tools: read, missing, crash"),
     ],
 )
 async def test_tool_problems_go_to_the_model_and_the_run_continues(
@@ -278,14 +288,14 @@ class BrokenProvider:
 
     name = "fake"
 
-    def __init__(self, ending: Exception | ResponseFailed | None) -> None:
+    def __init__(self, ending: BaseException | ResponseFailed | None) -> None:
         self.ending = ending
 
     async def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
         yield TextStarted()
         yield TextDelta(text="Let me")
         yield ToolCallWritingStarted(id="call_1", name="read")
-        if isinstance(self.ending, Exception):
+        if isinstance(self.ending, BaseException):
             raise self.ending
         if self.ending is not None:
             yield self.ending
@@ -303,6 +313,15 @@ class BrokenProvider:
             ),
         ),
         (
+            asyncio.CancelledError(),
+            ErrorInfo(
+                kind="unknown",
+                message="The provider crashed. RuntimeError: "
+                "It was cancelled from the inside",
+                retryable=False,
+            ),
+        ),
+        (
             None,
             ErrorInfo(
                 kind="broken_stream",
@@ -314,7 +333,7 @@ class BrokenProvider:
     ],
 )
 async def test_broken_provider_still_leaves_everything_closed(
-    ending: Exception | ResponseFailed | None, error: ErrorInfo
+    ending: BaseException | ResponseFailed | None, error: ErrorInfo
 ) -> None:
     events = await run(BrokenProvider(ending))
 

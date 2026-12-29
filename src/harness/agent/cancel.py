@@ -15,11 +15,17 @@ from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
 async def wait_unless_cancelled[T](
     work: Awaitable[T], cancel: asyncio.Event
 ) -> T | None:
-    """Return the result of the work, or stop it and return None if cancelled first."""
+    """Return the result of the work, or stop it and return None if cancelled first.
+
+    Raises RuntimeError if the work ends in a CancelledError that nobody here asked for.
+    Passing that on would look like a cancel of the caller, and skip its closing events.
+    """
     task = asyncio.ensure_future(work)
     flag = asyncio.ensure_future(cancel.wait())
     try:
         await asyncio.wait({task, flag}, return_when=asyncio.FIRST_COMPLETED)
+        if task.cancelled():
+            raise RuntimeError("It was cancelled from the inside")
         return task.result() if task.done() else None
     finally:
         flag.cancel()

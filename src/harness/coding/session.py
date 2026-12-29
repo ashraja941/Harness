@@ -134,7 +134,8 @@ def _find_key(folder: Path) -> str:
 def _read_env_file(path: Path) -> dict[str, str]:
     """The `NAME=value` lines of a .env file. The first one wins if a name is repeated.
 
-    Blank lines, lines starting with # and lines without = are skipped.
+    A line may start with `export`, so that a shell can load the file too. Blank lines,
+    lines starting with # and lines without = are skipped.
     """
     values: dict[str, str] = {}
     if not path.is_file():
@@ -150,5 +151,6 @@ def _read_env_file(path: Path) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         name, value = line.split("=", 1)
-        values.setdefault(name.strip(), value.strip().strip("\"'"))
+        name = name.strip().removeprefix("export ").strip()
+        values.setdefault(name, value.strip().strip("\"'"))
     return values

@@ -221,6 +221,16 @@ def test_the_key_comes_from_the_env_file_and_stays_out_of_the_environment(
     assert dict(os.environ) == before
 
 
+def test_an_env_file_that_a_shell_can_load_too(
+    tmp_path: Path, keys_used: list[str]
+) -> None:
+    (tmp_path / ".env").write_text("export OPENAI_API_KEY=from-file")
+
+    CodingSession.create(tmp_path)
+
+    assert keys_used == ["from-file"]
+
+
 def test_an_env_file_from_a_windows_program(
     tmp_path: Path, keys_used: list[str]
 ) -> None:

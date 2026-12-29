@@ -17,6 +17,7 @@ Slow work belongs in a worker that waits with `await`, or in a thread.
 import re
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
+from time import monotonic
 from typing import ClassVar
 
 from textual import events
@@ -33,6 +34,8 @@ from harness.frontends.text import one_line, remove_controls
 from harness.frontends.transcript import Item, Transcript, describe_activity
 
 READY = "Ready"
+LEAVE_SECONDS = 2.0
+"""How soon the second Ctrl+C has to follow the first."""
 
 
 class PromptBox(TextArea):
@@ -71,6 +74,8 @@ class TerminalApp(App[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "stop", "Stop"),
         Binding("ctrl+j", "none", "New line"),  # Handled in PromptBox.
+        # Only gets here if no text is selected. Otherwise it copies that text.
+        Binding("ctrl+c", "stop_or_leave", "Stop, twice to quit", show=False),
         Binding("ctrl+q", "quit", "Quit"),
     ]
     CSS = """
@@ -103,6 +108,8 @@ class TerminalApp(App[None]):
         self._busy = False
         self._stopping = False
         self._leaving = False
+        self._leave_until = 0.0
+        """Until this time, Ctrl+C leaves."""
         self._waiting: list[str] = []
         """Messages sent while the agent was busy, oldest first."""
 
@@ -147,6 +154,18 @@ class TerminalApp(App[None]):
             self._stopping = True
             self._status.update("Stopping...")
             self._session.cancel()
+
+    def action_stop_or_leave(self) -> None:
+        """Stop the run, or else clear the box. A second time soon after leaves."""
+        if monotonic() < self._leave_until:
+            self.exit()
+            return
+        self._leave_until = monotonic() + LEAVE_SECONDS
+        if self._busy:
+            self.action_stop()
+        else:
+            self._box.clear()
+        self.notify("Press Ctrl+C again to leave.", timeout=LEAVE_SECONDS)
 
     async def action_quit(self) -> None:
         """Leave, after stopping a run that is going. Asking twice leaves at once."""

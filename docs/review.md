@@ -5,13 +5,9 @@ item below to Linear, or decide against it, and then delete this page.
 
 ## Problems that are not fixed
 
-1. **Leaving a run early closes the connection a little late.** `aclose()` returns before
-   the provider's stream is closed. It closes a moment later.
-2. **Ctrl+C on a single prompt leaves a trace without closing events.** `RunFinished` is
+1. **Ctrl+C on a single prompt leaves a trace without closing events.** `RunFinished` is
    missing, although each start should have an end.
-3. **`export OPENAI_API_KEY=...` in `.env` is not understood.** The error says that there
-   is no key.
-4. **Page Down in a dropdown that has just opened can crash the settings page.** Seen once,
+2. **Page Down in a dropdown that has just opened can crash the settings page.** Seen once,
    in a very narrow terminal. The bug is in Textual (`_option_list.py`), so wait for a
    new version.
 

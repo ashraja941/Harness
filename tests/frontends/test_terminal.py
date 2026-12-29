@@ -11,6 +11,7 @@ from textual.events import Key
 from textual.pilot import Pilot
 from textual.widgets import Markdown, Static
 
+import harness.frontends.terminal
 from harness.ai.errors import ErrorInfo
 from harness.ai.events import ProviderEvent, ResponseFailed, ResponseOutcome
 from harness.ai.messages import (
@@ -177,6 +178,49 @@ async def test_escape_stops_the_run_and_returns_waiting_messages() -> None:
             "[The user stopped this run.]",
             "second\n\nd",
         ]
+
+
+async def test_ctrl_c_stops_the_run_and_a_second_one_leaves() -> None:
+    app = create_app(PausingProvider(reply("Long answer")))
+    async with app.run_test() as pilot:
+        await ask(pilot, "go")
+        await wait_until(pilot, lambda: len(shown(app)) == 2)
+
+        await press(pilot, "ctrl+c")
+        await wait_until(pilot, lambda: status(app) == "Ready")
+        assert app.is_running
+
+        await press(pilot, "ctrl+c")
+        await wait_until(pilot, lambda: not app.is_running)
+
+
+async def test_ctrl_c_clears_the_box_and_a_late_second_one_does_not_leave(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 100.0
+    monkeypatch.setattr(harness.frontends.terminal, "monotonic", lambda: now)
+    app = create_app(FakeProvider([]))
+    async with app.run_test() as pilot:
+        box = app.query_one(PromptBox)
+        box.insert("draft")
+        await press(pilot, "ctrl+c")
+        assert box.text == ""
+
+        now += 3
+        await press(pilot, "ctrl+c")
+        await pilot.pause()
+        assert app.is_running
+
+
+async def test_ctrl_c_copies_selected_text() -> None:
+    app = create_app(FakeProvider([]))
+    async with app.run_test() as pilot:
+        box = app.query_one(PromptBox)
+        box.insert("draft")
+        box.select_all()
+        await press(pilot, "ctrl+c", "ctrl+c")
+
+        assert (app.clipboard, box.text, app.is_running) == ("draft", "draft", True)
 
 
 async def test_stopping_before_the_run_has_begun() -> None:

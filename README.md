@@ -37,7 +37,7 @@ for now, and the tools can only look: `read`, `find` and `search`.
   when pressed twice. You can type while it works. `/settings` changes the settings. The
   conversation is not saved.
 - **`uv run harness "What does README.md say?"`** answers one question and prints every
-  event.
+  event. Ctrl+C stops it properly, and pressing it again quits at once.
 - **`uv run harness --demo`** runs a scripted conversation, with no key.
 - **`--trace`** saves every event to `traces/`. This also happens when a run fails.
 

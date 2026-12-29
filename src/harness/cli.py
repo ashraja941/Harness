@@ -5,11 +5,14 @@ import asyncio
 import gc
 import io
 import os
+import signal
 import sys
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from types import FrameType
 
+from harness.agent.events import RunFinished
 from harness.ai.errors import InvalidKeyError
 from harness.coding.session import CodingSession, MissingKeyError
 from harness.coding.settings import (
@@ -156,11 +159,14 @@ def _run(session: CodingSession, prompt: str, folder: Path, *, trace: bool) -> i
     happened.
     """
     crashed = True
+    stopped = False
     try:
-        succeeded = asyncio.run(print_events(session.run(prompt)))
+        succeeded = asyncio.run(_print_run(session, prompt))
         crashed = False
+        last = session.trace.records[-1].event
+        stopped = isinstance(last, RunFinished) and last.reason == "cancelled"
     except KeyboardInterrupt:
-        # Asked for, so not shown as a crash. The trace is still saved below.
+        # The second Ctrl+C. Asked for, so not shown as a crash.
         print("\nStopped.")
         return EXIT_INTERRUPTED
     except BrokenPipeError:
@@ -170,9 +176,33 @@ def _run(session: CodingSession, prompt: str, folder: Path, *, trace: bool) -> i
         crashed = False
         return EXIT_NO_ANSWER
     finally:
-        if trace or crashed or session.trace.failed:
+        if trace or crashed or stopped or session.trace.failed:
             _save_trace(session.trace, folder)
+    if stopped:
+        return EXIT_INTERRUPTED
     return EXIT_OK if succeeded else EXIT_NO_ANSWER
+
+
+async def _print_run(session: CodingSession, prompt: str) -> bool:
+    """Print a run. The first Ctrl+C cancels it, and a second one stops the program."""
+    loop = asyncio.get_running_loop()
+    usual_handler = signal.getsignal(signal.SIGINT)
+
+    def cancel() -> None:
+        # Not to the normal output, which Ctrl+C may have closed: `harness ... | tee`.
+        print("\nStopping. Ctrl+C again stops at once.", file=sys.stderr)
+        session.cancel()
+
+    def on_ctrl_c(number: int, frame: FrameType | None) -> None:
+        signal.signal(signal.SIGINT, usual_handler)
+        # The loop may be asleep until the model answers, and this wakes it.
+        loop.call_soon_threadsafe(cancel)
+
+    signal.signal(signal.SIGINT, on_ctrl_c)
+    try:
+        return await print_events(session.run(prompt))
+    finally:
+        signal.signal(signal.SIGINT, usual_handler)
 
 
 def _save_trace(recorder: TraceRecorder, folder: Path) -> None:

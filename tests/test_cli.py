@@ -1,16 +1,20 @@
+import asyncio
 import os
+import signal
 import subprocess
 import sys
-from collections.abc import AsyncIterable
+import threading
+from collections.abc import AsyncIterable, AsyncIterator
 from pathlib import Path
 
 import pytest
 
 import harness.cli
 import harness.coding.session
-from harness.agent.events import AgentEvent, RunStarted
+from harness.agent.events import AgentEvent, RunFinished, RunStarted
 from harness.ai.errors import ErrorInfo
-from harness.ai.events import ResponseFailed
+from harness.ai.events import ProviderEvent, ResponseFailed, TextStarted
+from harness.ai.provider import ModelRequest
 from harness.ai.providers.fake import FakeProvider
 from harness.cli import main
 from harness.coding.trace import TraceRecord, TraceRecorder
@@ -266,16 +270,47 @@ def test_a_bad_flag_stops_the_command(
     assert "model: String should have at least 1 character" in capsys.readouterr().out
 
 
-def test_ctrl_c_exits_with_130_and_saves_a_trace(
+def press_ctrl_c() -> None:
+    if sys.platform == "win32":
+        signal.raise_signal(signal.SIGINT)  # Here os.kill would end the program.
+    else:
+        os.kill(os.getpid(), signal.SIGINT)
+
+
+def test_ctrl_c_cancels_the_run_and_saves_a_complete_trace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    async def interrupted_frontend(events: AsyncIterable[AgentEvent]) -> bool:
+    class SilentProvider(FakeProvider):
+        async def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
+            # From another thread and a little later, when the program only waits.
+            threading.Timer(0.05, press_ctrl_c).start()
+            await asyncio.Event().wait()
+            yield TextStarted()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(harness.cli, "create_demo_provider", lambda: SilentProvider([]))
+    handler = signal.getsignal(signal.SIGINT)
+
+    assert main(["--demo"]) == 130
+
+    [records] = saved_traces(tmp_path)
+    assert records[-1].event == RunFinished(reason="cancelled", turns=1)
+    assert "Stopping." in capsys.readouterr().err
+    assert signal.getsignal(signal.SIGINT) is handler
+
+
+def test_a_second_ctrl_c_stops_at_once_and_saves_a_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def stuck_frontend(events: AsyncIterable[AgentEvent]) -> bool:
         async for _ in events:
-            raise KeyboardInterrupt
+            press_ctrl_c()
+            press_ctrl_c()
+            await asyncio.Event().wait()
         return True
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(harness.cli, "print_events", interrupted_frontend)
+    monkeypatch.setattr(harness.cli, "print_events", stuck_frontend)
 
     assert main(["--demo"]) == 130
 

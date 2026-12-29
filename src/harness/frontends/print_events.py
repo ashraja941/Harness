@@ -27,7 +27,7 @@ from harness.ai.messages import (
     ToolCallBlock,
     ToolResultMessage,
 )
-from harness.frontends.text import one_line
+from harness.frontends.text import one_line, remove_controls
 
 DETAIL_COLUMN = 32
 
@@ -58,7 +58,7 @@ async def print_events(events: AsyncIterable[AgentEvent]) -> bool:
 
 def _print_error(error: ErrorInfo) -> None:
     """Explain a failure in full, below the event lines, which are cut short."""
-    print(f"\nError ({error.kind}): {error.message}")
+    print(f"\nError ({error.kind}): {remove_controls(error.message)}")
     print(error.hint)
 
 

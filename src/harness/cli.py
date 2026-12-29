@@ -67,7 +67,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--model",
-        help=f"OpenAI model (now: {settings.model})",
+        # argparse fills in "%" codes, so a real "%" is written twice.
+        help=f"OpenAI model (now: {settings.model})".replace("%", "%%"),
     )
     parser.add_argument(
         "--effort",
@@ -81,6 +82,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
         help="save every event to traces/ (always done when a run fails)",
     )
     options = parser.parse_args(arguments)
+    if options.prompt is not None and not options.prompt.strip():
+        parser.error("the prompt is empty")
     # Flags win over the settings file. A flag that was not given is None.
     try:
         settings = apply_overrides(
@@ -164,8 +167,13 @@ def _run(session: CodingSession, prompt: str, folder: Path, *, trace: bool) -> i
 
 
 def _save_trace(recorder: TraceRecorder, folder: Path) -> None:
-    path = folder / "traces" / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.jsonl"
-    recorder.write(path)
+    # Down to the microsecond, so that two runs at once do not share a file.
+    path = folder / "traces" / f"{datetime.now():%Y-%m-%d_%H-%M-%S-%f}.jsonl"
+    try:
+        recorder.write(path)
+    except OSError as error:
+        print(f"The trace could not be saved. {error}")
+        return
     print(f"Trace saved to {path}")
 
 

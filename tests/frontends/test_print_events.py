@@ -98,7 +98,9 @@ async def test_long_or_strange_text_stays_on_one_safe_line(
 async def test_reports_a_run_that_did_not_finish(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    error = ErrorInfo(kind="network", message="Lost connection", retryable=True)
+    # The provider wrote the message, so it could contain control characters.
+    message = "Lost \x1b\x07connection"
+    error = ErrorInfo(kind="network", message=message, retryable=True)
     failed = RunFinished(reason="failed", turns=2, error=error)
 
     assert not await print_events(stream(RunStarted(), failed))

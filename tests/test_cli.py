@@ -10,7 +10,7 @@ from harness.ai.errors import ErrorInfo
 from harness.ai.events import ResponseFailed
 from harness.ai.providers.fake import FakeProvider
 from harness.cli import main
-from harness.coding.trace import TraceRecord
+from harness.coding.trace import TraceRecord, TraceRecorder
 from harness.frontends.terminal import TerminalApp
 
 
@@ -35,6 +35,29 @@ def test_without_options_it_shows_help(capsys: pytest.CaptureFixture[str]) -> No
     help_text = capsys.readouterr().out
     assert "--demo" in help_text
     assert "exit codes:" in help_text
+
+
+def test_the_help_can_show_a_model_name_with_a_percent_sign(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (home / ".harness").mkdir()
+    (home / ".harness" / "settings.json").write_text('{"model": "100%"}')
+
+    with pytest.raises(SystemExit) as stop:
+        main(["--help"])
+
+    assert stop.value.code == 0
+    assert "(now: 100%)" in capsys.readouterr().out
+
+
+def test_an_empty_prompt_is_not_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(harness.cli, "_run", lambda *args, **kwargs: 0)
+
+    with pytest.raises(SystemExit) as stop:
+        main([" "])
+
+    assert stop.value.code == 2
 
 
 def test_a_prompt_needs_an_api_key(
@@ -69,6 +92,23 @@ def test_trace_saves_every_event(
     # One record for each printed event, and then where the trace went.
     assert len(records) == len(event_lines)
     assert last_line.startswith("Trace saved to")
+
+
+def test_two_traces_never_share_a_file(tmp_path: Path) -> None:
+    for _ in range(3):
+        harness.cli._save_trace(TraceRecorder(), tmp_path)
+
+    assert len(saved_traces(tmp_path)) == 3
+
+
+def test_a_trace_that_cannot_be_saved_does_not_hide_the_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "traces").touch()  # A file where the folder should be.
+    monkeypatch.chdir(tmp_path)
+
+    assert main(["--demo", "--trace"]) == 0
+    assert "The trace could not be saved." in capsys.readouterr().out
 
 
 def test_no_trace_without_asking_when_all_is_well(

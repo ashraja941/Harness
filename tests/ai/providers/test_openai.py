@@ -343,7 +343,10 @@ async def test_a_failure_inside_the_stream() -> None:
     ]
 
 
-async def test_a_stream_that_stops_early_finishes_what_it_started() -> None:
+@pytest.mark.parametrize("cut_off_line", ["", 'data: {"type": "resp'])
+async def test_a_stream_that_stops_early_finishes_what_it_started(
+    cut_off_line: str,
+) -> None:
     body = sse(
         {
             "type": "response.output_item.added",
@@ -351,7 +354,7 @@ async def test_a_stream_that_stops_early_finishes_what_it_started() -> None:
         }
     )
 
-    events = await collect(create_provider(streaming(body)))
+    events = await collect(create_provider(streaming(body + cut_off_line)))
 
     assert events[:2] == [ReasoningStarted(), ReasoningFinished()]
     assert isinstance(events[2], ResponseFailed)
@@ -377,6 +380,29 @@ async def test_arguments_that_are_not_json_fail_the_response() -> None:
 
     assert isinstance(event, ResponseFailed)
     assert "not a JSON object" in event.error.message
+
+
+async def test_half_a_character_is_replaced() -> None:
+    """Otherwise the message could not be saved in a trace."""
+    body = sse(
+        {
+            "type": "response.output_item.done",
+            "item": {
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "read",
+                "arguments": r'{"path": "\ud83d and \ud83d\ude00"}',
+            },
+        },
+        {"type": "response.completed", "response": {"status": "completed"}},
+    )
+
+    *_, last = await collect(create_provider(streaming(body)))
+
+    assert isinstance(last, ResponseFinished)
+    [call] = last.message.tool_calls
+    assert call.arguments == {"path": "? and 😀"}
 
 
 # Errors before the stream starts
@@ -450,6 +476,7 @@ async def test_openai_can_say_whether_to_retry(
         ({"retry-after": "3"}, 3.0),
         ({"retry-after-ms": "1500", "retry-after": "3"}, 1.5),
         ({"retry-after": "Wed, 01 Jan 2020 00:00:00 GMT"}, 0.0),
+        ({"retry-after": "Wed, 01 Jan 2020 00:00:00 -0000"}, None),
         ({"retry-after": "soon"}, None),
         ({}, None),
     ],
@@ -476,6 +503,10 @@ async def test_how_long_openai_asked_us_to_wait(
             {"type": "error", "code": "rate_limit_exceeded", "message": "Slow"},
             "rate_limit",
         ),
+        (
+            {"type": "error", "error": {"code": "rate_limit_exceeded"}},
+            "rate_limit",
+        ),
         ({"type": "error", "code": "something_new", "message": "?"}, "unknown"),
     ],
 )
@@ -488,16 +519,30 @@ async def test_errors_inside_the_stream_get_the_same_kinds(
     assert failure.error.kind == kind
 
 
-async def test_a_lost_connection_is_retryable() -> None:
+@pytest.mark.parametrize("body", [{"error": "bad gateway"}, ["bad gateway"]])
+async def test_an_error_reply_can_be_any_json(body: Any) -> None:
+    provider = create_provider(lambda request: httpx.Response(502, json=body))
+
+    [event] = await collect(provider)
+
+    assert isinstance(event, ResponseFailed)
+    assert (event.error.kind, event.error.retryable) == ("overloaded", True)
+    assert "bad gateway" in event.error.message
+
+
+@pytest.mark.parametrize("problem", [httpx.ConnectError, httpx.DecodingError])
+async def test_a_lost_connection_is_retryable(
+    problem: type[httpx.RequestError],
+) -> None:
     def refuse(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("connection refused")
+        raise problem("connection refused")
 
     [event] = await collect(create_provider(refuse))
 
     assert isinstance(event, ResponseFailed)
     assert event.error.kind == "network"
     assert event.error.retryable
-    assert "ConnectError" in event.error.message
+    assert problem.__name__ in event.error.message
 
 
 # Request id and processing time

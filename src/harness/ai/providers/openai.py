@@ -102,12 +102,10 @@ class OpenAIProvider:
                         yield event
                     if reader.finished:
                         return
-            failure = _failure(
-                "broken_stream",
-                "OpenAI stopped sending before the response was complete.",
-                retryable=True,
-            )
-        except httpx.TransportError as error:
+            failure = _STOPPED_EARLY
+        except json.JSONDecodeError:
+            failure = _STOPPED_EARLY  # The last line was cut off.
+        except httpx.RequestError as error:
             failure = _failure(
                 "network",
                 f"Could not talk to OpenAI. {type(error).__name__}: {error}",
@@ -271,7 +269,7 @@ class StreamReader:
                 error = data["response"].get("error") or {}
                 return self._fail(_failure_from_stream(error))
             case "error":
-                return self._fail(_failure_from_stream(data))
+                return self._fail(_failure_from_stream(data.get("error") or data))
             case _:
                 return []
 
@@ -325,7 +323,7 @@ class StreamReader:
                 )
             case "function_call":
                 try:
-                    arguments = json.loads(item["arguments"])
+                    arguments = _load_json(item["arguments"])
                 except json.JSONDecodeError:
                     arguments = None
                 if not isinstance(arguments, dict):
@@ -404,7 +402,19 @@ async def _read_server_sent_events(
     """
     async for line in response.aiter_lines():
         if line.startswith("data:"):
-            yield json.loads(line.removeprefix("data:"))
+            yield _load_json(line.removeprefix("data:"))
+
+
+def _load_json(text: str) -> Any:
+    """Parse JSON, replacing halves of characters with "?".
+
+    Models sometimes write only half of an emoji, such as `\\ud83d`. JSON allows it, but
+    it is not valid text, so it could not be saved in a trace or sent again.
+    """
+    value = json.loads(text)
+    if "\\ud" not in text.lower():
+        return value
+    return json.loads(json.dumps(value, ensure_ascii=False).encode(errors="replace"))
 
 
 def _read_details(headers: httpx.Headers) -> dict[str, Any]:
@@ -456,8 +466,12 @@ def _classify(status: int | None, code: object) -> tuple[ErrorKind, bool]:
 def _failure_from_status(response: httpx.Response) -> ResponseFailed:
     """Explain a reply that was an error instead of a stream."""
     try:
-        error = response.json().get("error") or {}
+        body = response.json()
     except ValueError:
+        body = None
+    # A proxy in between can send any JSON, such as {"error": "bad gateway"}.
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict):
         error = {}
     message = error.get("message") or response.text or "no details"
     kind, retryable = _classify(response.status_code, error.get("code"))
@@ -479,7 +493,7 @@ def _failure_from_status(response: httpx.Response) -> ResponseFailed:
 
 def _failure_from_stream(error: dict[str, Any]) -> ResponseFailed:
     kind, retryable = _classify(None, error.get("code"))
-    message = f"OpenAI: {error.get('message', 'unknown error')}"
+    message = f"OpenAI: {error.get('message') or 'unknown error'}"
     return _failure(kind, message, retryable=retryable)
 
 
@@ -501,12 +515,19 @@ def _read_retry_after(headers: httpx.Headers) -> float | None:
         pass
     try:
         when = email.utils.parsedate_to_datetime(value)
-    except (TypeError, ValueError):
+        return max(0.0, (when - datetime.now(UTC)).total_seconds())
+    except (TypeError, ValueError):  # TypeError if the date has no time zone.
         return None
-    return max(0.0, (when - datetime.now(UTC)).total_seconds())
 
 
 def _failure(kind: ErrorKind, message: str, *, retryable: bool) -> ResponseFailed:
     return ResponseFailed(
         error=ErrorInfo(kind=kind, message=message, retryable=retryable)
     )
+
+
+_STOPPED_EARLY = _failure(
+    "broken_stream",
+    "OpenAI stopped sending before the response was complete.",
+    retryable=True,
+)

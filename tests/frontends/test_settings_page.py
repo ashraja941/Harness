@@ -33,7 +33,11 @@ def test_every_setting_becomes_a_field() -> None:
         "retry.max_retries",
         "retry.first_wait_seconds",
         "retry.longest_wait_seconds",
+        "read.line_numbers",
+        "read.show_total",
     ]
+    assert fields["read.show_total"].choices == ("on", "off")
+    assert fields["read.show_total"].default == "default: on"
     assert fields["effort"].choices == ("low", "medium", "high")
     assert fields["effort"].description.startswith("How hard the model thinks.")
     assert fields["max_turns"].default == "default: 50"
@@ -50,7 +54,7 @@ async def test_only_changes_are_saved(tmp_path: Path) -> None:
         assert (model.value, turns.value) == ("", "7")
         turns.value = ""
         retries.value = "5"
-        app.screen.query_one(Select).value = "high"
+        app.screen.query(Select)[0].value = "high"
         await pilot.press("ctrl+s")
         await pilot.pause()
 
@@ -60,6 +64,22 @@ async def test_only_changes_are_saved(tmp_path: Path) -> None:
         "effort": "high",
         "retry": {"max_retries": 5},
     }
+
+
+async def test_on_and_off_are_saved_as_true_and_false(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text('{"read": {"line_numbers": true}}')
+    app = PageApp(path)
+    async with app.run_test(size=(100, 60)) as pilot:
+        await pilot.pause()
+        _, numbers, total = app.screen.query(Select)
+        assert (numbers.value, total.value) == ("on", Select.NULL)
+        numbers.value = Select.NULL
+        total.value = "off"
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+
+    assert json.loads(path.read_text()) == {"read": {"show_total": False}}
 
 
 async def test_bad_values_are_explained_and_not_saved(tmp_path: Path) -> None:

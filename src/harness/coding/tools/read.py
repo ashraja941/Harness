@@ -1,9 +1,10 @@
 import asyncio
 import codecs
+import io
 from pathlib import Path
 from typing import BinaryIO
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from harness.agent.tools import Tool, ToolError, create_tool
 from harness.ai.base import DataModel
@@ -16,6 +17,20 @@ MAX_BYTES = 50 * 1024
 LONG_LINE_CHARACTERS = 2000
 
 
+class ReadOptions(DataModel):
+    """What the user can choose about `read`."""
+
+    # The docstrings below become each field's description on the settings page.
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+    line_numbers: bool = False
+    """Start each line that `read` returns with its number. This costs tokens."""
+
+    show_total: bool = True
+    """Say how many lines the file has when `read` returns only a part of it. When off,
+    the rest of the file is not scanned."""
+
+
 class ReadArguments(DataModel):
     path: str = Field(
         description="Path to the file, relative to the project folder",
@@ -24,27 +39,32 @@ class ReadArguments(DataModel):
     limit: int = Field(default=MAX_LINES, ge=1, description="How many lines to return")
 
 
-def create_read_tool(folder: Path) -> Tool:
+def create_read_tool(folder: Path, options: ReadOptions) -> Tool:
     """Create a tool that reads text files inside `folder`, and nowhere else."""
     folder = folder.resolve()
+    description = (
+        f"Read a text file in the project. Returns at most {MAX_LINES} lines or "
+        f"{MAX_BYTES // 1024} KB. If there is more, the last line says how to continue."
+    )
+    if options.line_numbers:
+        description += (
+            " Each line starts with its number, such as `42: `, which is not part of "
+            "the file."
+        )
 
     async def read(arguments: ReadArguments) -> str:
         # Reading a file blocks, so do it in a thread and let other work continue.
-        return await asyncio.to_thread(_read_text, folder, arguments)
+        return await asyncio.to_thread(_read_text, folder, arguments, options)
 
     return create_tool(
         name="read",
-        description=(
-            f"Read a text file in the project. Returns at most {MAX_LINES} lines or "
-            f"{MAX_BYTES // 1024} KB. If there is more, the last line says how to "
-            "continue."
-        ),
+        description=description,
         arguments=ReadArguments,
         run=read,
     )
 
 
-def _read_text(folder: Path, arguments: ReadArguments) -> str:
+def _read_text(folder: Path, arguments: ReadArguments, options: ReadOptions) -> str:
     requested = arguments.path
     path = _find_allowed_path(folder, requested)
     try:
@@ -53,17 +73,17 @@ def _read_text(folder: Path, arguments: ReadArguments) -> str:
         if not path.is_file():
             raise ToolError(f"{requested} does not exist.")
         with path.open("rb") as file:
-            return _read_part(file, arguments)
+            return _read_part(file, arguments, options)
     except UnicodeDecodeError as error:
         raise ToolError(f"{requested} is not a text file.") from error
     except OSError as error:
         raise ToolError(f"Could not read {requested}: {error.strerror}.") from error
 
 
-def _read_part(file: BinaryIO, arguments: ReadArguments) -> str:
+def _read_part(file: BinaryIO, arguments: ReadArguments, options: ReadOptions) -> str:
     """Return the lines that were asked for, and say how to continue if more follow.
 
-    The rest of the file is only counted, so even a huge file needs little memory.
+    The rest of the file is counted at most, so even a huge file needs little memory.
     """
     first = arguments.offset
     for skipped in range(first - 1):
@@ -72,7 +92,6 @@ def _read_part(file: BinaryIO, arguments: ReadArguments) -> str:
 
     lines, cut = _read_lines(file, min(arguments.limit, MAX_LINES))
     last = first + len(lines) - 1
-    total = last + _count_lines(file)
     if not lines and first > 1:
         raise _past_the_end(arguments, last)
 
@@ -93,10 +112,19 @@ def _read_part(file: BinaryIO, arguments: ReadArguments) -> str:
             f"[Line {first} is too long. Only its first {LONG_LINE_CHARACTERS} "
             "characters are shown.]"
         )
-    if last < total:
-        notes.append(
-            f"[Lines {first}-{last} of {total}. Continue with offset={last + 1}.]"
-        )
+    if options.show_total:
+        total = last + _count_lines(file)
+        more = last < total
+        shown = f"Lines {first}-{last} of {total}."
+    else:
+        more = bool(file.read(1))
+        shown = f"Lines {first}-{last}, and there are more."
+    if more:
+        notes.append(f"[{shown} Continue with offset={last + 1}.]")
+    if options.line_numbers:
+        # StringIO only splits at "\n", as we do when counting. splitlines() does not.
+        numbered = enumerate(io.StringIO(text), start=first)
+        text = "".join(f"{number}: {line}" for number, line in numbered)
     if notes:
         text += "\n" + "\n".join(notes)
     return text or "(The file is empty.)"

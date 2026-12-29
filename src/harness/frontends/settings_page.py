@@ -69,7 +69,7 @@ class SettingsPage(ModalScreen[bool]):
         self._problems: dict[str, Static] = {}
         for field in self._fields:
             value = get_value(chosen, field.name)
-            text = "" if value is None else str(value)
+            text = "" if value is None else _show(value)
             self._before[field.name] = text
             self._inputs[field.name] = _create_input(field, text)
             self._problems[field.name] = Static(classes="problem", markup=False)
@@ -174,11 +174,20 @@ def read_fields(schema: dict[str, Any]) -> Iterator[Field]:
             yield Field(
                 name=prefix + name,
                 description=" ".join([text, _describe_limits(merged)]).strip(),
-                default="default" if default is None else f"default: {default}",
-                choices=tuple(merged.get("enum", ())),
+                default="default" if default is None else f"default: {_show(default)}",
+                choices=("on", "off")
+                if merged.get("type") == "boolean"
+                else tuple(merged.get("enum", ())),
             )
 
     yield from read(schema["properties"], "")
+
+
+def _show(value: object) -> str:
+    """A setting as text. Settings also accepts "on" and "off" for true and false."""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return str(value)
 
 
 def _describe_limits(details: dict[str, Any]) -> str:

@@ -20,6 +20,7 @@ from pydantic_core import ErrorDetails
 from harness.agent.retry import RetryPolicy
 from harness.ai.base import DataModel
 from harness.ai.provider import Effort
+from harness.coding.tools.read import ReadOptions
 
 
 class Settings(DataModel):
@@ -39,6 +40,9 @@ class Settings(DataModel):
 
     retry: RetryPolicy = Field(default_factory=RetryPolicy)
     """What to do when a request fails."""
+
+    read: ReadOptions = Field(default_factory=ReadOptions)
+    """What the `read` tool returns."""
 
 
 class SettingsError(Exception):

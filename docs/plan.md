@@ -98,6 +98,8 @@ use it together.
 
 - **`read` returns at most 2,000 lines or 50 KB,** as in Pi, Tau and opencode, and says how
   to continue. It counts all the lines of the file, so the model knows how much is left.
+- **Line numbers and the total are settings,** `read.line_numbers` (off) and
+  `read.show_total` (on), so that we can compare how well the agent works with each.
 
 ### Cancelling
 

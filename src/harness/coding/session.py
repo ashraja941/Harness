@@ -50,7 +50,7 @@ class CodingSession:
             provider=provider,
             model=settings.model,
             system=SYSTEM,
-            tools=[create_read_tool(folder), *tools],
+            tools=[create_read_tool(folder, settings.read), *tools],
             max_turns=settings.max_turns,
             effort=settings.effort,
             retry=settings.retry,

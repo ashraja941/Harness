@@ -9,6 +9,7 @@ from harness.coding.tools.read import (
     LONG_LINE_CHARACTERS,
     MAX_BYTES,
     MAX_LINES,
+    ReadOptions,
     create_read_tool,
 )
 
@@ -24,13 +25,16 @@ def project(tmp_path: Path) -> Path:
     return folder
 
 
-async def read(project: Path, path: str, **part: int) -> str:
-    return await create_read_tool(project).run({"path": path, **part})
+async def read(
+    project: Path, path: str, options: ReadOptions | None = None, **part: int
+) -> str:
+    tool = create_read_tool(project, options or ReadOptions())
+    return await tool.run({"path": path, **part})
 
 
 async def refusal(project: Path, path: str, **part: int) -> str:
     with pytest.raises(ToolError) as error:
-        await read(project, path, **part)
+        await read(project, path, None, **part)
     return str(error.value)
 
 
@@ -185,3 +189,47 @@ async def test_does_not_keep_a_huge_file_in_memory(project: Path) -> None:
     finally:
         tracemalloc.stop()
     assert most < size / 4
+
+
+async def test_can_number_the_lines(project: Path) -> None:
+    # "\f" and "\u2028" are not line breaks here, although splitlines() thinks so.
+    text = "one\r\n\ntwo\fthree\u2028four\nlast"
+    (project / "four.txt").write_bytes(text.encode())
+    (project / "empty.txt").touch()
+    (project / "long.txt").write_text("x" * (MAX_BYTES + 1), encoding="utf-8")
+    options = ReadOptions(line_numbers=True)
+
+    assert await read(project, "four.txt", options) == (
+        "1: one\n2: \n3: two\fthree\u2028four\n4: last"
+    )
+    assert await read(project, "four.txt", options, offset=2, limit=1) == (
+        "2: \n\n[Lines 2-2 of 4. Continue with offset=3.]"
+    )
+    assert await read(project, "empty.txt", options) == "(The file is empty.)"
+    assert (await read(project, "long.txt", options)).startswith("1: xxx")
+
+
+def test_the_model_is_told_about_line_numbers_only_when_they_are_on(
+    project: Path,
+) -> None:
+    on = create_read_tool(project, ReadOptions(line_numbers=True))
+    off = create_read_tool(project, ReadOptions())
+
+    assert "not part of the file" in on.spec.description
+    assert "number" not in off.spec.description
+
+
+async def test_can_leave_out_the_total(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def count_lines(file: object) -> int:
+        raise AssertionError("the rest of the file was scanned")
+
+    monkeypatch.setattr("harness.coding.tools.read._count_lines", count_lines)
+    (project / "three.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    options = ReadOptions(show_total=False)
+
+    assert await read(project, "three.txt", options, limit=2) == (
+        "one\ntwo\n\n[Lines 1-2, and there are more. Continue with offset=3.]"
+    )
+    assert await read(project, "three.txt", options, limit=3) == "one\ntwo\nthree\n"

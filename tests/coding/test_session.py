@@ -23,6 +23,7 @@ from harness.ai.messages import (
 from harness.ai.providers.fake import FakeProvider
 from harness.coding.session import CodingSession, MissingKeyError
 from harness.coding.settings import Settings, SettingsError
+from harness.coding.tools.read import ReadOptions
 
 
 def reply(*blocks: AssistantBlock) -> AssistantMessage:
@@ -165,6 +166,20 @@ async def test_the_retry_settings_are_used(tmp_path: Path) -> None:
         pass
 
     assert len(provider.requests) == 1
+
+
+async def test_the_read_settings_are_used(tmp_path: Path) -> None:
+    (tmp_path / "notes.txt").write_text("hello", encoding="utf-8")
+    call = ToolCallBlock(id="1", name="read", arguments={"path": "notes.txt"})
+    provider = FakeProvider([reply(call), reply(TextBlock(text="done"))])
+    settings = Settings(read=ReadOptions(line_numbers=True))
+    session = CodingSession(tmp_path, settings=settings, provider=provider)
+
+    async for _ in session.run("read it"):
+        pass
+
+    [result] = [m for m in session.history if isinstance(m, ToolResultMessage)]
+    assert result.content == "1: hello"
 
 
 def test_a_bad_settings_file_is_an_error(home: Path, tmp_path: Path) -> None:

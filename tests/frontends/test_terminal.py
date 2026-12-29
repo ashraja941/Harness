@@ -353,3 +353,11 @@ async def test_leaving_twice_leaves_at_once() -> None:
         await pilot.press("ctrl+q", "ctrl+q")
         await wait_until(pilot, lambda: not app.is_running)
     assert app.return_code == 0
+
+
+async def test_a_tiny_terminal_is_no_crash() -> None:
+    app = create_app(FakeProvider([reply("One")]))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.resize_terminal(3, 4)
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "One" in shown(app))

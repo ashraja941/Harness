@@ -77,7 +77,8 @@ class TerminalApp(App[None]):
     Transcript { height: 1fr; }
     #waiting { height: auto; max-height: 6; padding: 0 1; color: $text-warning; }
     #status { height: 1; padding: 0 1; color: $text-muted; }
-    PromptBox { height: auto; max-height: 10; }
+    /* Textual crashes when the box is too narrow for its border. */
+    PromptBox { height: auto; max-height: 10; min-width: 12; }
     """
 
     def __init__(

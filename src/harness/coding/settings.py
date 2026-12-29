@@ -14,11 +14,11 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from pydantic_core import ErrorDetails
+from pydantic import ConfigDict, Field, ValidationError
 
 from harness.agent.retry import RetryPolicy
 from harness.ai.base import DataModel
+from harness.ai.json import Problem, find_problems, parse_json
 from harness.ai.provider import Effort
 from harness.coding.tools.read import ReadOptions
 
@@ -85,7 +85,7 @@ def save_settings(path: Path, changes: Mapping[str, object]) -> None:
     settings, _ = _check(path, data)
 
     # Save the checked values, so that "5" from a form is saved as the number 5.
-    checked = settings.model_dump(mode="json")
+    checked: dict[str, object] = settings.model_dump(mode="json")
     for name, value in changes.items():
         if value is not None:
             _set_value(data, name, get_value(checked, name))
@@ -114,11 +114,12 @@ def apply_overrides(settings: Settings, overrides: Mapping[str, object]) -> Sett
 
     A value of None means it was not given, so the setting keeps its value.
     """
-    given = {name: value for name, value in overrides.items() if value is not None}
+    values: dict[str, object] = settings.model_dump()
+    values |= {name: value for name, value in overrides.items() if value is not None}
     try:
-        return Settings.model_validate(settings.model_dump() | given)
+        return Settings.model_validate(values)
     except ValidationError as error:
-        problems = "\n".join(_describe(problem) for problem in error.errors())
+        problems = "\n".join(_describe(problem) for problem in find_problems(error))
         raise SettingsError(f"Bad option:\n{problems}") from error
 
 
@@ -127,7 +128,7 @@ def _read_object(path: Path) -> dict[str, object]:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = parse_json(path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError) as error:
         raise SettingsError(f"{path}: cannot be read. {error}") from error
     except json.JSONDecodeError as error:
@@ -137,19 +138,19 @@ def _read_object(path: Path) -> dict[str, object]:
         ) from error
     if not isinstance(data, dict):
         raise SettingsError(f"{path}: must hold a JSON object, such as {{}}")
-    return data
+    return dict(data)
 
 
-def _check(path: Path, data: dict[str, object]) -> tuple[Settings, list[str]]:
+def _check(path: Path, data: Mapping[str, object]) -> tuple[Settings, list[str]]:
     """Turn the file's contents into settings, and list the keys we do not know."""
     unknown: list[str] = []
     known = _drop_unknown(data, Settings, "", unknown)
     try:
         return Settings.model_validate(known), unknown
     except ValidationError as error:
-        lines = "\n".join(_describe(problem) for problem in error.errors())
-        problems = {_name(problem): problem["msg"] for problem in error.errors()}
-        raise SettingsError(f"{path}:\n{lines}", problems) from error
+        lines = "\n".join(_describe(problem) for problem in find_problems(error))
+        messages = {problem.name: problem.message for problem in find_problems(error)}
+        raise SettingsError(f"{path}:\n{lines}", messages) from error
 
 
 def _set_value(data: dict[str, object], name: str, value: object) -> None:
@@ -167,7 +168,7 @@ def _set_value(data: dict[str, object], name: str, value: object) -> None:
 
 
 def _drop_unknown(
-    data: dict[str, object], model: type[BaseModel], prefix: str, unknown: list[str]
+    data: Mapping[str, object], model: type[DataModel], prefix: str, unknown: list[str]
 ) -> dict[str, object]:
     """Copy `data` without the keys `model` does not have, noting each one dropped.
 
@@ -179,18 +180,15 @@ def _drop_unknown(
         if field is None:
             unknown.append(prefix + key)
             continue
-        inner = field.annotation
-        if isinstance(inner, type) and issubclass(inner, BaseModel):
+        inner: object = field.annotation
+        # mypy counts `type` itself as Any.
+        if isinstance(inner, type) and issubclass(inner, DataModel):  # type: ignore[misc]
             if isinstance(value, dict):
                 value = _drop_unknown(value, inner, f"{prefix}{key}.", unknown)
         known[key] = value
     return known
 
 
-def _describe(problem: ErrorDetails) -> str:
+def _describe(problem: Problem) -> str:
     """One line for one bad value: the setting, what is wrong, and the value given."""
-    return f"  {_name(problem)}: {problem['msg']}, not {json.dumps(problem['input'])}"
-
-
-def _name(problem: ErrorDetails) -> str:
-    return ".".join(str(part) for part in problem["loc"])
+    return f"  {problem.name}: {problem.message}, not {json.dumps(problem.value)}"

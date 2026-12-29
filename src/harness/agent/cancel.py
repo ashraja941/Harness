@@ -41,10 +41,12 @@ async def until_cancelled[T](
     """Pass items on until they run out or the run is cancelled. No item may be None."""
     try:
         while not cancel.is_set():
-            item = await wait_unless_cancelled(anext(items, None), cancel)
+            following: Awaitable[T | None] = anext(items, None)
+            item = await wait_unless_cancelled(following, cancel)
             if item is None:
                 return
             yield item
     finally:
         if isinstance(items, AsyncGenerator):
-            await items.aclose()
+            closing: Awaitable[None] = items.aclose()
+            await closing

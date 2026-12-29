@@ -27,7 +27,9 @@ CHECKS = [
 
 def main() -> int:
     if "--hook" in sys.argv:
-        return run_as_hook(json.load(sys.stdin))
+        # Not our own parse_json, so that this still works while our code is broken.
+        event: dict[str, object] = json.load(sys.stdin)  # noqa: TID251
+        return run_as_hook(event)
     before = fingerprint()  # Not after the checks: a file may change during them.
     for check in CHECKS:
         print(f"> {' '.join(check)}", flush=True)
@@ -47,7 +49,8 @@ def run_as_hook(event: dict[str, object]) -> int:
         return 0
     if event.get("stop_hook_active"):
         # Claude already had one chance to fix it. Tell the user instead of looping.
-        print(json.dumps({"systemMessage": f"The checks still fail.\n{failure}"}))
+        answer: dict[str, str] = {"systemMessage": f"The checks still fail.\n{failure}"}
+        print(json.dumps(answer))
         return 0
     print(f"Fix this before you finish, or say why not.\n{failure}", file=sys.stderr)
     return 2

@@ -9,8 +9,10 @@ An empty field means the default. Only settings that were chosen are in the file
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import ClassVar, override
 
+from pydantic import BaseModel, JsonValue
+from pydantic import Field as ModelField
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -62,8 +64,9 @@ class SettingsPage(ModalScreen[bool]):
         super().__init__()
         self._path = path
         settings, _ = load_settings(path)
-        chosen = settings.model_dump(mode="json", exclude_unset=True)
-        self._fields = list(read_fields(Settings.model_json_schema()))
+        chosen: dict[str, object] = settings.model_dump(mode="json", exclude_unset=True)
+        schema: dict[str, JsonValue] = Settings.model_json_schema()
+        self._fields = list(read_fields(schema))
         self._before: dict[str, str] = {}
         self._inputs: dict[str, Input | Select[str]] = {}
         self._problems: dict[str, Static] = {}
@@ -76,6 +79,7 @@ class SettingsPage(ModalScreen[bool]):
         # For anything that does not belong to one field.
         self._problem = Static(classes="problem", markup=False)
 
+    @override
     def compose(self) -> ComposeResult:
         with Vertical(id="form"):
             yield Static(f"Settings, saved in {self._path}", markup=False)
@@ -95,6 +99,7 @@ class SettingsPage(ModalScreen[bool]):
                 yield Button("Save (Ctrl+S)", variant="primary", id="save")
                 yield Button("Close (Esc)", id="close")
 
+    @override
     def set_focus(
         self,
         widget: Widget | None,
@@ -150,37 +155,53 @@ class SettingsPage(ModalScreen[bool]):
         self._problem.display = bool(others)
 
 
-def read_fields(schema: dict[str, Any]) -> Iterator[Field]:
-    """List every setting in a JSON schema, going into nested groups."""
-    definitions = schema.get("$defs", {})
+class _Details(BaseModel):
+    """The parts of a JSON schema that the form uses."""
 
-    def read(properties: dict[str, Any], prefix: str) -> Iterator[Field]:
-        for name, details in properties.items():
+    definitions: dict[str, dict[str, JsonValue]] = ModelField({}, alias="$defs")
+    properties: dict[str, dict[str, JsonValue]] = {}
+    any_of: list[dict[str, JsonValue]] = ModelField([], alias="anyOf")
+    type: str | None = None
+    description: str = ""
+    default: JsonValue = None
+    enum: tuple[str, ...] = ()
+    minimum: int | float | None = None
+    exclusive_minimum: int | float | None = ModelField(None, alias="exclusiveMinimum")
+    maximum: int | float | None = None
+
+
+def read_fields(schema: dict[str, JsonValue]) -> Iterator[Field]:
+    """List every setting in a JSON schema, going into nested groups."""
+    top = _Details.model_validate(schema)
+
+    def read(
+        properties: dict[str, dict[str, JsonValue]], prefix: str
+    ) -> Iterator[Field]:
+        for name, schema in properties.items():
             # A setting that may be None is written as "one of these types, or null".
-            kinds = [details, *details.get("anyOf", [])]
+            kinds = [schema, *_Details.model_validate(schema).any_of]
             for kind in list(kinds):
-                if "$ref" in kind:
-                    kinds.append(definitions[kind["$ref"].rsplit("/", 1)[-1]])
+                if isinstance(reference := kind.get("$ref"), str):
+                    kinds.append(top.definitions[reference.rsplit("/", 1)[-1]])
             # Closest to the setting wins, so its own description is kept.
-            merged: dict[str, Any] = {}
+            merged: dict[str, JsonValue] = {}
             for kind in reversed(kinds):
                 merged |= kind
 
-            if "properties" in merged:
-                yield from read(merged["properties"], f"{prefix}{name}.")
+            details = _Details.model_validate(merged)
+            if details.properties:
+                yield from read(details.properties, f"{prefix}{name}.")
                 continue
-            default = merged.get("default")
-            text = " ".join(merged.get("description", "").split())
+            text = " ".join(details.description.split())
+            default = details.default
             yield Field(
                 name=prefix + name,
-                description=" ".join([text, _describe_limits(merged)]).strip(),
+                description=" ".join([text, _describe_limits(details)]).strip(),
                 default="default" if default is None else f"default: {_show(default)}",
-                choices=("on", "off")
-                if merged.get("type") == "boolean"
-                else tuple(merged.get("enum", ())),
+                choices=("on", "off") if details.type == "boolean" else details.enum,
             )
 
-    yield from read(schema["properties"], "")
+    yield from read(top.properties, "")
 
 
 def _show(value: object) -> str:
@@ -190,14 +211,14 @@ def _show(value: object) -> str:
     return str(value)
 
 
-def _describe_limits(details: dict[str, Any]) -> str:
-    limits = []
-    if "minimum" in details:
-        limits.append(f"at least {details['minimum']}")
-    if "exclusiveMinimum" in details:
-        limits.append(f"more than {details['exclusiveMinimum']}")
-    if "maximum" in details:
-        limits.append(f"at most {details['maximum']}")
+def _describe_limits(details: _Details) -> str:
+    limits: list[str] = []
+    if details.minimum is not None:
+        limits.append(f"at least {details.minimum}")
+    if details.exclusive_minimum is not None:
+        limits.append(f"more than {details.exclusive_minimum}")
+    if details.maximum is not None:
+        limits.append(f"at most {details.maximum}")
     return f"({', '.join(limits)})" if limits else ""
 
 

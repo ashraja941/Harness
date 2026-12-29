@@ -16,7 +16,7 @@ a long conversation stays as quick as a new one.
 """
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, override
 
 from textual.containers import VerticalScroll
 from textual.timer import Timer
@@ -192,6 +192,7 @@ class Transcript(VerticalScroll, can_focus=False):
             if not overflows:
                 self.scroll_y = 0
 
+    @override
     def watch_scroll_y(self, old_value: float, new_value: float) -> None:
         super().watch_scroll_y(old_value, new_value)
         if new_value <= 0 < old_value and self._first > 0 and not self._loading:

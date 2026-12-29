@@ -2,11 +2,13 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import override
 
 from pydantic import JsonValue, ValidationError
 from pydantic.json_schema import GenerateJsonSchema
 
 from harness.ai.base import DataModel
+from harness.ai.json import find_problems
 from harness.ai.tools import ToolSpec
 
 
@@ -51,7 +53,9 @@ def create_tool[Arguments: DataModel](
             raise ToolError(_explain(error)) from error
         return await run(checked)
 
-    parameters = arguments.model_json_schema(schema_generator=_SchemaWithoutTitles)
+    parameters: dict[str, JsonValue] = arguments.model_json_schema(
+        schema_generator=_SchemaWithoutTitles
+    )
     parameters.pop("title")
     spec = ToolSpec(name=name, description=description, parameters=parameters)
     return Tool(spec=spec, run=check_then_run)
@@ -59,15 +63,13 @@ def create_tool[Arguments: DataModel](
 
 def _explain(error: ValidationError) -> str:
     """Say what is wrong with each argument, in words a model can act on."""
-    problems = [
-        f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
-        for problem in error.errors()
-    ]
+    problems = [f"{p.name}: {p.message}" for p in find_problems(error)]
     return "Invalid arguments. " + "; ".join(problems)
 
 
 class _SchemaWithoutTitles(GenerateJsonSchema):
     """Leaves out titles such as "Path" for `path`. The model pays for every word."""
 
+    @override
     def field_title_should_be_set(self, schema: object) -> bool:
         return False

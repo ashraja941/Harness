@@ -139,7 +139,8 @@ class Results:
 
     def to_text(self, problems: Sequence[str], *, if_empty: str) -> str:
         """The text for the model. Raises ToolError if problems left us with nothing."""
-        problem = "\n".join(dict.fromkeys(problems))  # Two runs can report the same.
+        unique: dict[str, None] = dict.fromkeys(problems)  # Two runs can say the same.
+        problem = "\n".join(unique)
         if problem and not self._lines:
             raise ToolError(f"Found nothing, but not everything went well: {problem}")
         notes = []

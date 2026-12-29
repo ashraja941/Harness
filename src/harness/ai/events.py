@@ -116,12 +116,15 @@ class Usage(DataModel):
     output_tokens: int
 
 
+type StopReason = Literal["done", "tool_calls", "max_tokens"]
+
+
 class ResponseFinished(DataModel):
     """The response ended normally. `message` is what goes into the history."""
 
     type: Literal["response_finished"] = "response_finished"
     message: AssistantMessage
-    stop_reason: Literal["done", "tool_calls", "max_tokens"]
+    stop_reason: StopReason
     """`max_tokens` means the response was cut off, so it may be incomplete."""
     usage: Usage | None = None
     """None if the provider did not report it."""

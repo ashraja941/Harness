@@ -39,6 +39,8 @@ extend-select = [
     "ERA", "FIX", "PGH", "RUF100",
     # print, forbidden imports, functions with too many paths
     "T20", "TID251", "C901",
+    # missing types, and Any
+    "ANN", "RUF012",
 ]
 
 [tool.ruff.lint.mccabe]
@@ -47,9 +49,12 @@ max-complexity = 17
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "httpx".msg = "Only ai/providers/ talks to a provider. Use Provider.stream."
+"json.load".msg = "It returns Any. Use parse_json from harness.ai.json."
+"json.loads".msg = "It returns Any. Use parse_json from harness.ai.json."
+"typing.cast".msg = "It is not checked. Use isinstance or a Pydantic model."
+"typing.Any".msg = "It switches type checks off. Use the real type, or object."
 
 [tool.ruff.lint.per-file-ignores]
-"src/harness/ai/providers/*" = ["TID251"]
 "tests/*" = ["TID251"]
 "src/harness/cli.py" = ["T20"]
 "src/harness/frontends/print_events.py" = ["T20"]
@@ -58,9 +63,32 @@ max-complexity = 17
 [tool.mypy]
 strict = true
 files = ["src", "tests", "scripts"]
-# Every case of a `match` must be handled, or skipped on purpose with `case _`.
-enable_error_code = ["exhaustive-match"]
+# `strict` still allows Any, which switches the checks off for whatever it touches.
+disallow_any_explicit = true
+disallow_any_unimported = true
+disallow_any_decorated = true
+warn_unreachable = true
+enable_error_code = [
+    # Every case of a `match` must be handled, or skipped on purpose with `case _`.
+    "exhaustive-match",
+    # A method that replaces one of its base class says so with @override.
+    "explicit-override", "mutable-override",
+    # Conditions that are always true, and names that may have no value yet.
+    "truthy-bool", "truthy-iterable", "redundant-expr", "possibly-undefined",
+    "ignore-without-code", "deprecated",
+]
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# Also refuses Any that comes out of a library. Give the result a type where it enters:
+# `name: str | None = headers.get("name")`. Tests may use such results directly.
+module = ["harness.*", "check"]
+disallow_any_expr = true
+
+[tool.pydantic-mypy]
+# Otherwise a model's constructor accepts Any, and any name.
+init_typed = true
+init_forbid_extra = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

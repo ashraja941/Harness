@@ -7,10 +7,10 @@ that tries hard to send the key back: in headers, in the stream and in errors.
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
+from pydantic import JsonValue
 
 import harness.coding.session
 from harness.ai.providers.openai import OpenAIProvider
@@ -19,6 +19,10 @@ from harness.cli import main
 KEY = "sk-test-do-not-leak-0123456789"
 # Looked for instead of a whole key, to also find a key shown in an escaped form.
 KEY_PART = "do-not-leak"
+
+
+type Server = Callable[[httpx.Request], httpx.Response]
+type RunCommand = Callable[[str, Server], int]
 
 
 def leaky_headers(request: httpx.Request) -> dict[str, str]:
@@ -31,7 +35,7 @@ def leaky_headers(request: httpx.Request) -> dict[str, str]:
     }
 
 
-def sse(*events: dict[str, Any]) -> str:
+def sse(*events: dict[str, JsonValue]) -> str:
     return "".join(f"data: {json.dumps(event)}\n\n" for event in events)
 
 
@@ -56,8 +60,13 @@ def reject_key(request: httpx.Request) -> httpx.Response:
 
 
 def fail_in_stream(request: httpx.Request) -> httpx.Response:
-    error = {"code": "server_error", "message": f"Something broke for {KEY}"}
+    error: JsonValue = {"code": "server_error", "message": f"Something broke for {KEY}"}
     body = sse({"type": "response.failed", "response": {"error": error}})
+    return httpx.Response(200, text=body, headers=leaky_headers(request))
+
+
+def send_wrong_types(request: httpx.Request) -> httpx.Response:
+    body = sse({"type": "response.output_text.delta", "delta": {"key": KEY}})
     return httpx.Response(200, text=body, headers=leaky_headers(request))
 
 
@@ -87,7 +96,7 @@ def echo_header_as_json(request: httpx.Request) -> httpx.Response:
 @pytest.fixture
 def run_command(
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Callable[[str, Any], int]:
+) -> RunCommand:
     """Runs `harness hello --trace` with this key, answered by this server."""
     # Failures that can be retried are, so retries are checked too, with tiny waits.
     (home / ".harness").mkdir()
@@ -96,7 +105,7 @@ def run_command(
     )
     monkeypatch.chdir(tmp_path)
 
-    def run(key: str, server: Any) -> int:
+    def run(key: str, server: Server) -> int:
         monkeypatch.setenv("OPENAI_API_KEY", key)
         monkeypatch.setattr(
             harness.coding.session,
@@ -109,11 +118,12 @@ def run_command(
 
 
 @pytest.mark.parametrize(
-    "server", [answer, reject_key, fail_in_stream, refuse_connection]
+    "server",
+    [answer, reject_key, fail_in_stream, send_wrong_types, refuse_connection],
 )
 def test_the_key_appears_in_no_trace_and_no_output(
-    server: Any,
-    run_command: Callable[[str, Any], int],
+    server: Server,
+    run_command: RunCommand,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -127,8 +137,8 @@ def test_the_key_appears_in_no_trace_and_no_output(
 
 @pytest.mark.parametrize("server", [echo_header_as_python, echo_header_as_json])
 def test_a_key_with_quotes_is_hidden_in_its_escaped_form(
-    server: Any,
-    run_command: Callable[[str, Any], int],
+    server: Server,
+    run_command: RunCommand,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -144,7 +154,7 @@ def test_a_key_with_quotes_is_hidden_in_its_escaped_form(
 @pytest.mark.parametrize("ending", ["\n", "\r\n", " "])
 def test_space_around_the_key_is_removed(
     ending: str,
-    run_command: Callable[[str, Any], int],
+    run_command: RunCommand,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -160,7 +170,7 @@ def test_space_around_the_key_is_removed(
 @pytest.mark.parametrize("inside", ["\n", " ", "\x01", "\x7f", "é"])
 def test_a_key_that_cannot_be_sent_is_refused_without_showing_it(
     inside: str,
-    run_command: Callable[[str, Any], int],
+    run_command: RunCommand,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -173,6 +183,6 @@ def test_a_key_that_cannot_be_sent_is_refused_without_showing_it(
 
 
 def test_a_key_of_only_spaces_is_refused(
-    run_command: Callable[[str, Any], int],
+    run_command: RunCommand,
 ) -> None:
     assert run_command(" \n", answer) == 2

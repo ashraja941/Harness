@@ -87,6 +87,15 @@ use it together.
 - **A test checks that imports only point down,** and that applications use only
   `CodingSession` and the plain data around it.
 
+### Types
+
+- **No `Any`, also not from a library.** It switches the checks off for everything it
+  touches. JSON from outside goes through `parse_json` and then a Pydantic model, so a
+  wrong shape is found where it enters. `pyproject.toml` has the rules. Tests may use a
+  library's `Any`, but not write it.
+- **An answer from OpenAI with a wrong shape fails the run** with what was wrong, but
+  never the value, which could hold the key. Kinds of events we do not know are ignored.
+
 ### The loop
 
 - **A failing tool does not stop the others.** Its error goes back to the model, which

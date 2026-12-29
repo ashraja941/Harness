@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import errno
 import gc
 import io
 import os
@@ -170,9 +171,11 @@ def _run(session: CodingSession, prompt: str, folder: Path, *, trace: bool) -> i
         # The second Ctrl+C. Asked for, so not shown as a crash.
         print("\nStopped.")
         return EXIT_INTERRUPTED
-    except BrokenPipeError:
-        # Whoever read our output has left, such as `head`. That is no crash. Python
-        # would try to write the rest once more when it exits, so give it nowhere to go.
+    except OSError as error:
+        if not _reader_has_left(error):
+            raise
+        # That is no crash. Python would try to write the rest once more when it exits,
+        # so give it nowhere to go.
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         crashed = False
         return EXIT_NO_ANSWER
@@ -182,6 +185,16 @@ def _run(session: CodingSession, prompt: str, folder: Path, *, trace: bool) -> i
     if stopped:
         return EXIT_INTERRUPTED
     return EXIT_OK if succeeded else EXIT_NO_ANSWER
+
+
+def _reader_has_left(error: OSError) -> bool:
+    """Whether printing failed because nobody reads our output any more, as with `head`.
+
+    Windows reports that as an invalid argument, and not as a broken pipe.
+    """
+    return isinstance(error, BrokenPipeError) or (
+        sys.platform == "win32" and error.errno == errno.EINVAL
+    )
 
 
 async def _print_run(session: CodingSession, prompt: str) -> bool:

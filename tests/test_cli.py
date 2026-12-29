@@ -82,7 +82,6 @@ def test_bytes_in_the_prompt_that_are_not_text_are_replaced(
     assert prompts == ["caf?"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows reports this differently")
 def test_a_reader_that_leaves_early_is_no_crash(tmp_path: Path) -> None:
     read_end, write_end = os.pipe()
     os.close(read_end)  # Like `harness --demo | head`, after head has left.

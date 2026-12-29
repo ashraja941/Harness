@@ -150,7 +150,8 @@ reject a history where a call has no result, so every call still gets one:
 ```
 
 We stop waiting for a tool, but only the tool can stop its own work. `read` uses a
-thread, which cannot be stopped, so it finishes unseen.
+thread, which cannot be stopped, so it finishes unseen. `find` and `search` stop the
+program they started.
 
 ## A request that is retried
 

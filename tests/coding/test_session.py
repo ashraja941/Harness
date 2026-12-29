@@ -121,7 +121,8 @@ async def test_built_in_and_extra_tools_both_work(tmp_path: Path) -> None:
 
     results = [m.content for m in session.history if isinstance(m, ToolResultMessage)]
     assert results == ["inside", "pong"]
-    assert [tool.name for tool in provider.requests[0].tools] == ["read", "ping"]
+    names = [tool.name for tool in provider.requests[0].tools]
+    assert names == ["read", "find", "search", "ping"]
 
 
 def test_an_extra_tool_cannot_take_the_name_of_a_built_in_one(tmp_path: Path) -> None:

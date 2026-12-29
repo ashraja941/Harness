@@ -30,7 +30,7 @@ ai          messages, tool specs, provider events, model adapters
 ## Using it
 
 Put `OPENAI_API_KEY` in the environment or in a `.env` file. OpenAI is the only provider
-for now, and `read` the only tool.
+for now, and the tools can only look: `read`, `find` and `search`.
 
 - **`uv run harness`** opens a conversation. Enter sends, Ctrl+J starts a new line, Escape
   stops the agent, and Ctrl+Q or `/exit` leaves. You can type while it works. `/settings`

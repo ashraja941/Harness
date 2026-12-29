@@ -19,7 +19,9 @@ from harness.ai.messages import Message
 from harness.ai.provider import Provider
 from harness.ai.providers.openai import OpenAIProvider
 from harness.coding.settings import Settings, load_settings, user_settings_path
+from harness.coding.tools.find import create_find_tool
 from harness.coding.tools.read import create_read_tool
+from harness.coding.tools.search import create_search_tool
 from harness.coding.trace import TraceRecorder
 
 SYSTEM = "You are a coding agent."
@@ -50,7 +52,12 @@ class CodingSession:
             provider=provider,
             model=settings.model,
             system=SYSTEM,
-            tools=[create_read_tool(folder, settings.read), *tools],
+            tools=[
+                create_read_tool(folder, settings.read),
+                create_find_tool(folder),
+                create_search_tool(folder),
+                *tools,
+            ],
             max_turns=settings.max_turns,
             effort=settings.effort,
             retry=settings.retry,

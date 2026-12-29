@@ -100,6 +100,15 @@ use it together.
   to continue. It counts all the lines of the file, so the model knows how much is left.
 - **Line numbers and the total are settings,** `read.line_numbers` (off) and
   `read.show_total` (on), so that we can compare how well the agent works with each.
+- **`find` and `search` stay when the shell arrives,** so that agents which may only read
+  can explore without one. Pi gives its example planner the same tools. They keep `.env`
+  from the model only as long as it has no shell. Measure later if they are worth their
+  tokens next to a shell.
+- **They run ripgrep, from the `ripgrep-bin` package,** so it is installed with the
+  harness and everyone has the same version. The package is not from ripgrep's author, so
+  its version is fixed and only changed on purpose. Pi downloads ripgrep instead.
+- **ripgrep searches, our code decides what the model sees.** Every path that comes back
+  goes through the same check as in `read`.
 
 ### Cancelling
 

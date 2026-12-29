@@ -382,6 +382,28 @@ async def test_arguments_that_are_not_json_fail_the_response() -> None:
     assert "not a JSON object" in event.error.message
 
 
+async def test_a_refusal_is_a_failure_and_not_an_empty_answer() -> None:
+    item = {"type": "message", "id": "msg_1", "content": []}
+    refusal = {"type": "refusal", "refusal": "I can't help with that."}
+    body = sse(
+        {"type": "response.output_item.added", "item": item},
+        {"type": "response.output_item.done", "item": item | {"content": [refusal]}},
+        {"type": "response.completed", "response": {"status": "completed"}},
+    )
+
+    assert await collect(create_provider(streaming(body))) == [
+        TextStarted(),
+        TextFinished(),
+        ResponseFailed(
+            error=ErrorInfo(
+                kind="refused",
+                message="OpenAI: the model refused. I can't help with that.",
+                retryable=False,
+            )
+        ),
+    ]
+
+
 async def test_half_a_character_is_replaced() -> None:
     """Otherwise the message could not be saved in a trace."""
     body = sse(

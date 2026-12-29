@@ -308,6 +308,21 @@ class StreamReader:
                     ReasoningBlock(text="\n\n".join(summary), provider_data=item)
                 )
             case "message":
+                refusals = [
+                    part["refusal"]
+                    for part in item["content"]
+                    if part["type"] == "refusal"
+                ]
+                if refusals:
+                    # Not an answer, so a script must be able to tell the difference.
+                    events = [ending] if ending else []
+                    return events + self._fail(
+                        _failure(
+                            "refused",
+                            f"OpenAI: the model refused. {' '.join(refusals)}",
+                            retryable=False,
+                        )
+                    )
                 text = "".join(
                     part["text"]
                     for part in item["content"]

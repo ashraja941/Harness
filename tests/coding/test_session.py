@@ -1,6 +1,7 @@
 """The session, used the way an application uses it: only through CodingSession."""
 
 import os
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,12 @@ from harness.agent.retry import RetryPolicy
 from harness.agent.tools import Tool, create_tool
 from harness.ai.base import DataModel
 from harness.ai.errors import ErrorInfo
-from harness.ai.events import ResponseFailed
+from harness.ai.events import (
+    ProviderEvent,
+    ResponseFailed,
+    TextDelta,
+    TextStarted,
+)
 from harness.ai.messages import (
     AssistantBlock,
     AssistantMessage,
@@ -20,6 +26,7 @@ from harness.ai.messages import (
     ToolResultMessage,
     UserMessage,
 )
+from harness.ai.provider import ModelRequest
 from harness.ai.providers.fake import FakeProvider
 from harness.coding.session import CodingSession, MissingKeyError
 from harness.coding.settings import Settings
@@ -103,6 +110,30 @@ async def test_can_run_again_after_the_events_were_left_early(tmp_path: Path) ->
     events = [event async for event in session.run("second")]
 
     assert events[-1] == RunFinished(reason="done", turns=1)
+
+
+async def test_leaving_early_closes_the_connection_at_once(tmp_path: Path) -> None:
+    closed: list[bool] = []
+
+    class OpenProvider:
+        name = "open"
+
+        async def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
+            try:
+                yield TextStarted()
+                yield TextDelta(text="1")
+            finally:
+                closed.append(True)
+
+    session = CodingSession.create(tmp_path, provider=OpenProvider())
+    run = session.run("first")
+    async for event in run:
+        if isinstance(event, TextDelta):
+            break
+
+    await run.aclose()
+
+    assert closed == [True]
 
 
 async def test_built_in_and_extra_tools_both_work(tmp_path: Path) -> None:

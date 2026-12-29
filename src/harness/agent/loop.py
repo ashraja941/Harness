@@ -7,7 +7,8 @@ import asyncio
 import copy
 import logging
 import random
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from contextlib import aclosing
 
 from harness.agent.cancel import until_cancelled, wait_unless_cancelled
 from harness.agent.events import (
@@ -75,7 +76,7 @@ async def run_loop(
     retry: RetryPolicy = DEFAULT_RETRY,
     sleep: Sleep = asyncio.sleep,
     cancel: asyncio.Event | None = None,
-) -> AsyncIterator[AgentEvent]:
+) -> AsyncGenerator[AgentEvent, None]:
     """Do one run: everything that happens after one prompt.
 
     `history` is not changed. Each new message is reported with MessageAdded, and the
@@ -105,15 +106,17 @@ async def run_loop(
             max_output_tokens=max_output_tokens,
         )
         stop: RunFinished | None = None
-        async for event in _take_turn(
+        events = _take_turn(
             turn, provider, request, tools_by_name, retry, sleep, cancel
-        ):
-            if isinstance(event, RunFinished):
-                stop = event
-                continue
-            if isinstance(event, MessageAdded):
-                messages.append(event.message)
-            yield event
+        )
+        async with aclosing(events):
+            async for event in events:
+                if isinstance(event, RunFinished):
+                    stop = event
+                    continue
+                if isinstance(event, MessageAdded):
+                    messages.append(event.message)
+                yield event
         # The only place a turn ends, so every way out of one closes it.
         yield TurnFinished(number=turn)
         if stop is not None:
@@ -131,7 +134,7 @@ async def _take_turn(
     retry: RetryPolicy,
     sleep: Sleep,
     cancel: asyncio.Event,
-) -> AsyncIterator[AgentEvent]:
+) -> AsyncGenerator[AgentEvent, None]:
     """Do one turn: ask the model, then run the tools it asked for.
 
     If the run should stop after this turn, the last event is the RunFinished to send.
@@ -141,15 +144,17 @@ async def _take_turn(
     #    request may be sent again in here, so a failure is the last one.
     response: ResponseOutcome | None = None
     seen_texts: list[str] = []  # One for each block of text, in case of a cancel.
-    async for event in _ask_model(provider, request, retry, sleep, cancel):
-        if isinstance(event, ResponseOutcome):
-            response = event
-            continue
-        if isinstance(event, TextStarted):
-            seen_texts.append("")
-        elif isinstance(event, TextDelta) and seen_texts:
-            seen_texts[-1] += event.text
-        yield event
+    events = _ask_model(provider, request, retry, sleep, cancel)
+    async with aclosing(events):
+        async for event in events:
+            if isinstance(event, ResponseOutcome):
+                response = event
+                continue
+            if isinstance(event, TextStarted):
+                seen_texts.append("")
+            elif isinstance(event, TextDelta) and seen_texts:
+                seen_texts[-1] += event.text
+            yield event
 
     # No response means the user cancelled. Keep the text they saw, so they can refer
     # to it. Reasoning and tool calls are dropped: half of one cannot be sent back.
@@ -216,7 +221,7 @@ async def _ask_model(
     retry: RetryPolicy,
     sleep: Sleep,
     cancel: asyncio.Event,
-) -> AsyncIterator[AgentEvent | ResponseOutcome]:
+) -> AsyncGenerator[AgentEvent | ResponseOutcome, None]:
     """Send the request until it works, or until trying again is no use.
 
     Each attempt is a request of its own, from RequestStarted to RequestFinished.
@@ -228,12 +233,14 @@ async def _ask_model(
         yield RequestStarted()
         response: ResponseOutcome | None = None
         streamed = False
-        async for event in _stream_safely(provider, request, cancel):
-            if isinstance(event, ResponseOutcome):
-                response = event
-            else:
-                streamed = True
-                yield event
+        events = _stream_safely(provider, request, cancel)
+        async with aclosing(events):
+            async for event in events:
+                if isinstance(event, ResponseOutcome):
+                    response = event
+                else:
+                    streamed = True
+                    yield event
 
         if response is None:
             yield RequestFinished(cancelled=True)
@@ -308,7 +315,7 @@ def _error_result(call: ToolCallBlock, explanation: str) -> ToolResultMessage:
 
 async def _stream_safely(
     provider: Provider, request: ModelRequest, cancel: asyncio.Event
-) -> AsyncIterator[ProviderEvent]:
+) -> AsyncGenerator[ProviderEvent, None]:
     """Stream a response, making up for a provider that breaks its promises.
 
     Whatever the provider does, everything it started is finished, and the last event
@@ -317,16 +324,18 @@ async def _stream_safely(
     response: ResponseOutcome | None = None
     unsent_endings: list[BlockFinished] = []
     try:
-        async for event in until_cancelled(provider.stream(request), cancel):
-            if isinstance(event, ResponseOutcome):
-                response = event
-                continue
+        events = until_cancelled(provider.stream(request), cancel)
+        async with aclosing(events):
+            async for event in events:
+                if isinstance(event, ResponseOutcome):
+                    response = event
+                    continue
 
-            if isinstance(event, BlockStarted):
-                unsent_endings.append(create_ending(event))
-            elif event in unsent_endings:
-                unsent_endings.remove(event)
-            yield event
+                if isinstance(event, BlockStarted):
+                    unsent_endings.append(create_ending(event))
+                elif event in unsent_endings:
+                    unsent_endings.remove(event)
+                yield event
     except Exception as error:
         logger.exception("The provider crashed")
         response = ResponseFailed(

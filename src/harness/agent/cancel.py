@@ -37,7 +37,7 @@ async def wait_unless_cancelled[T](
 
 async def until_cancelled[T](
     items: AsyncIterator[T], cancel: asyncio.Event
-) -> AsyncIterator[T]:
+) -> AsyncGenerator[T, None]:
     """Pass items on until they run out or the run is cancelled. No item may be None."""
     try:
         while not cancel.is_set():

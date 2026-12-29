@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, Sequence
+from contextlib import aclosing
 
 from harness.agent.commands import Cancel
 from harness.agent.events import AgentEvent, MessageAdded
@@ -71,7 +72,7 @@ class Agent:
 
     async def _work(self, prompt: str) -> AsyncGenerator[AgentEvent, None]:
         try:
-            async for event in run_loop(
+            events = run_loop(
                 provider=self._provider,
                 model=self._model,
                 system=self._system,
@@ -83,11 +84,13 @@ class Agent:
                 max_output_tokens=self._max_output_tokens,
                 retry=self._retry,
                 cancel=self._cancel,
-            ):
-                # Before passing it on, so the history is never behind the frontend.
-                if isinstance(event, MessageAdded):
-                    self._history.append(event.message)
-                yield event
+            )
+            async with aclosing(events):
+                async for event in events:
+                    # Before passing it on, so the history is never behind the frontend.
+                    if isinstance(event, MessageAdded):
+                        self._history.append(event.message)
+                    yield event
         finally:
             self._running = False
 

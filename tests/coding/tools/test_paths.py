@@ -32,8 +32,9 @@ def test_strange_paths_are_refused_and_are_not_a_crash(tmp_path: Path) -> None:
         find_searchable_path(tmp_path, "x" * 300)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such files")
 def test_links_to_themselves_and_pipes_are_refused(tmp_path: Path) -> None:
+    if sys.platform == "win32":  # Not a decorator, which mypy would not understand.
+        pytest.skip("Windows has no such files")
     (tmp_path / "loop").symlink_to("loop")
     os.mkfifo(tmp_path / "pipe")
 

@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from time import monotonic
 
 import pytest
 from keyboard import press
@@ -73,7 +74,9 @@ async def ask(pilot: Pilot[None], text: str) -> None:
 
 
 async def wait_until(pilot: Pilot[None], check: Callable[[], bool]) -> None:
-    for _ in range(300):
+    # By the clock, because on Windows a pause this short can end at once.
+    give_up = monotonic() + 5
+    while monotonic() < give_up:
         if check():
             return
         await pilot.pause(0.01)

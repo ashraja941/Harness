@@ -5,6 +5,7 @@ import asyncio
 import gc
 import io
 import os
+import secrets
 import signal
 import sys
 from collections.abc import Sequence
@@ -206,8 +207,10 @@ async def _print_run(session: CodingSession, prompt: str) -> bool:
 
 
 def _save_trace(recorder: TraceRecorder, folder: Path) -> None:
-    # Down to the microsecond, so that two runs at once do not share a file.
-    path = folder / "traces" / f"{datetime.now():%Y-%m-%d_%H-%M-%S-%f}.jsonl"
+    # The random part keeps two runs at once from sharing a file. The time alone cannot:
+    # the clock on Windows only moves about once a millisecond.
+    name = f"{datetime.now():%Y-%m-%d_%H-%M-%S}_{secrets.token_hex(4)}.jsonl"
+    path = folder / "traces" / name
     try:
         recorder.write(path)
     except OSError as error:

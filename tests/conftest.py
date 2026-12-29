@@ -2,6 +2,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+import httpx
 import pytest
 
 
@@ -15,6 +16,16 @@ def home(
     monkeypatch.setenv("USERPROFILE", str(folder))  # Windows
     assert Path.home() == folder
     return folder
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse every real request, so that a bug can never send one or cost money."""
+
+    async def refuse(transport: object, request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"A test tried to connect to {request.url.host}")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse)
 
 
 @pytest.fixture

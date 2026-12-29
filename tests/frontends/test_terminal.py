@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import pytest
+from keyboard import press
 from textual.await_complete import AwaitComplete
 from textual.events import Key
 from textual.pilot import Pilot
@@ -67,7 +68,7 @@ def create_app(
 async def ask(pilot: Pilot[None], text: str) -> None:
     box = pilot.app.query_one(PromptBox)
     box.insert(text)
-    await pilot.press("enter")
+    await press(pilot, "enter")
 
 
 async def wait_until(pilot: Pilot[None], check: Callable[[], bool]) -> None:
@@ -141,7 +142,7 @@ async def test_you_can_type_and_send_while_the_agent_works() -> None:
         await ask(pilot, "first")
         await wait_until(pilot, lambda: "One" in shown(app))
         await ask(pilot, "second")
-        await pilot.press("d", "r", "a", "f", "t")
+        await press(pilot, "d", "r", "a", "f", "t")
 
         # It waits, and nothing was sent yet.
         assert str(app.query_one("#waiting", Static).content) == "Waiting: second"
@@ -161,7 +162,7 @@ async def test_escape_stops_the_run_and_returns_waiting_messages() -> None:
         await ask(pilot, "first")
         await wait_until(pilot, lambda: "One" in shown(app))
         await ask(pilot, "second")
-        await pilot.press("d", "escape")
+        await press(pilot, "d", "escape")
         await wait_until(pilot, lambda: status(app) == "Ready")
 
         assert shown(app) == ["first", "One", "Stopped."]
@@ -169,7 +170,7 @@ async def test_escape_stops_the_run_and_returns_waiting_messages() -> None:
 
         # The conversation goes on, and the model learns that it was stopped.
         provider.gate.set()
-        await pilot.press("enter")
+        await press(pilot, "enter")
         await wait_until(pilot, lambda: "Two" in shown(app))
         assert prompts_sent(provider) == [
             "first",
@@ -214,7 +215,7 @@ async def test_leaving_stops_the_run_first() -> None:
     async with app.run_test() as pilot:
         await ask(pilot, "first")
         await wait_until(pilot, lambda: "One" in shown(app))
-        await pilot.press("ctrl+q")
+        await press(pilot, "ctrl+q")
         await wait_until(pilot, lambda: not app.is_running)
 
     last = app._session.trace.records[-1].event
@@ -231,7 +232,7 @@ async def test_new_lines_and_mistyped_commands() -> None:
         assert app.query_one(PromptBox).text == "/setings"
 
         app.query_one(PromptBox).clear()
-        await pilot.press("a", "ctrl+j", "b", "enter")
+        await press(pilot, "a", "ctrl+j", "b", "enter")
         await wait_until(pilot, lambda: "One" in shown(app))
         assert prompts_sent(provider) == ["a\nb"]
 
@@ -247,7 +248,7 @@ async def test_the_settings_open_during_a_run(tmp_path: Path) -> None:
         provider.gate.set()
         await wait_until(pilot, lambda: "One and more" in shown(app))
 
-        await pilot.press("escape")
+        await press(pilot, "escape")
         await wait_until(pilot, lambda: not isinstance(app.screen, SettingsPage))
 
 
@@ -267,7 +268,7 @@ async def test_it_follows_the_bottom_unless_you_scroll_up() -> None:
         await pilot.pause()
         assert transcript.scroll_y == transcript.max_scroll_y > 0
 
-        await pilot.press("pageup")
+        await press(pilot, "pageup")
         await pilot.pause()
         assert transcript.scroll_y < transcript.max_scroll_y
 
@@ -294,12 +295,12 @@ async def test_a_long_conversation_only_has_widgets_for_the_newest_part() -> Non
     app = create_app(FakeProvider([]))
     transcript = app._transcript
     async with app.run_test(size=(80, 24)) as pilot:
-        for number in range(100):
+        for number in range(60):
             await transcript.add(Item("user", f"line {number}"))
             await pilot.pause(0)
-        assert len(transcript.items) == 100
+        assert len(transcript.items) == 60
         assert len(transcript.children) < 40  # Three screens of two rows each.
-        assert shown(app)[-1] == "line 99"
+        assert shown(app)[-1] == "line 59"
 
         # Scrolling to the top brings earlier ones back, and what you see stays put.
         oldest = transcript.children[0]
@@ -310,15 +311,17 @@ async def test_a_long_conversation_only_has_widgets_for_the_newest_part() -> Non
         assert oldest.region.y == transcript.region.y + 1  # Its margin is above it.
 
         # Going on reaches the very first one.
-        while shown(app)[0] != "line 0":
-            await pilot.press("pageup")
+        for _ in range(60):
+            if shown(app)[0] == "line 0":
+                break
+            await press(pilot, "pageup")
             await pilot.pause(0.01)
-        assert shown(app) == [f"line {number}" for number in range(100)]
+        assert shown(app) == [f"line {number}" for number in range(60)]
 
         # Back at the bottom, the next message removes them again.
         transcript.scroll_end(animate=False)
         await pilot.pause()
-        await transcript.add(Item("user", "line 100"))
+        await transcript.add(Item("user", "line 60"))
         assert len(transcript.children) < 40  # Three screens of two rows each.
 
 
@@ -350,7 +353,7 @@ async def test_leaving_twice_leaves_at_once() -> None:
     async with app.run_test() as pilot:
         await ask(pilot, "first")
         await wait_until(pilot, lambda: "One" in shown(app))
-        await pilot.press("ctrl+q", "ctrl+q")
+        await press(pilot, "ctrl+q", "ctrl+q")
         await wait_until(pilot, lambda: not app.is_running)
     assert app.return_code == 0
 

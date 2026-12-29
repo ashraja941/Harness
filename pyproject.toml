@@ -66,3 +66,9 @@ plugins = ["pydantic.mypy"]
 testpaths = ["tests"]
 # Run `async def` tests without needing a decorator on each one.
 asyncio_mode = "auto"
+# Refuse misspelled options and markers, and tests marked as failing that pass.
+strict = true
+filterwarnings = ["error"]
+# Stop a test that hangs, and show where. Longer than any test takes.
+faulthandler_timeout = 30
+faulthandler_exit_on_timeout = true

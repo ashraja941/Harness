@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from keyboard import press
 from textual.app import App
 from textual.widgets import Input, Select, Static
 
@@ -55,7 +56,7 @@ async def test_only_changes_are_saved(tmp_path: Path) -> None:
         turns.value = ""
         retries.value = "5"
         app.screen.query(Select)[0].value = "high"
-        await pilot.press("ctrl+s")
+        await press(pilot, "ctrl+s")
         await pilot.pause()
 
     assert app.saved
@@ -76,7 +77,7 @@ async def test_on_and_off_are_saved_as_true_and_false(tmp_path: Path) -> None:
         assert (numbers.value, total.value) == ("on", Select.NULL)
         numbers.value = Select.NULL
         total.value = "off"
-        await pilot.press("ctrl+s")
+        await press(pilot, "ctrl+s")
         await pilot.pause()
 
     assert json.loads(path.read_text()) == {"read": {"show_total": False}}
@@ -88,7 +89,7 @@ async def test_bad_values_are_explained_and_not_saved(tmp_path: Path) -> None:
     async with app.run_test(size=(100, 60)) as pilot:
         await pilot.pause()
         app.screen.query(Input)[1].value = "0"
-        await pilot.press("ctrl+s")
+        await press(pilot, "ctrl+s")
         await pilot.pause()
         [problem] = [line for line in app.screen.query(".problem") if line.display]
         assert isinstance(problem, Static)
@@ -97,7 +98,7 @@ async def test_bad_values_are_explained_and_not_saved(tmp_path: Path) -> None:
         # A problem between two fields belongs to neither, so it goes at the bottom.
         app.screen.query(Input)[1].value = ""
         app.screen.query(Input)[3].value = "50"
-        await pilot.press("ctrl+s")
+        await press(pilot, "ctrl+s")
         await pilot.pause()
         [problem] = [line for line in app.screen.query(".problem") if line.display]
         assert isinstance(problem, Static)
@@ -110,8 +111,10 @@ async def test_bad_values_are_explained_and_not_saved(tmp_path: Path) -> None:
 async def test_the_name_of_the_focused_setting_is_visible(tmp_path: Path) -> None:
     app = PageApp(tmp_path / "settings.json")
     async with app.run_test(size=(100, 24)) as pilot:
-        for index in range(len(Settings.model_fields)):
-            await pilot.pause(0.1)
-            name = app.screen.query(".name")[index]
+        await pilot.pause()
+        names = app.screen.query(".name")
+        assert len(names) == 8
+        for name in names:
+            await pilot.pause()
             assert app.screen.query_one("#fields").region.contains_region(name.region)
-            await pilot.press("tab")
+            await press(pilot, "tab")

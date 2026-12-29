@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import gc
 import io
+import os
 import sys
 from collections.abc import Sequence
 from datetime import datetime
@@ -115,7 +116,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         return EXIT_USAGE
     if options.prompt is None:
         return _converse(session, folder, warnings, trace=options.trace)
-    return _run(session, options.prompt, folder, trace=options.trace)
+    # Bytes that are not UTF-8 become "?", because they cannot be sent or saved.
+    prompt = options.prompt.encode(errors="replace").decode()
+    return _run(session, prompt, folder, trace=options.trace)
 
 
 def _converse(
@@ -160,6 +163,12 @@ def _run(session: CodingSession, prompt: str, folder: Path, *, trace: bool) -> i
         # Asked for, so not shown as a crash. The trace is still saved below.
         print("\nStopped.")
         return EXIT_INTERRUPTED
+    except BrokenPipeError:
+        # Whoever read our output has left, such as `head`. That is no crash. Python
+        # would try to write the rest once more when it exits, so give it nowhere to go.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        crashed = False
+        return EXIT_NO_ANSWER
     finally:
         if trace or crashed or session.trace.failed:
             _save_trace(session.trace, folder)

@@ -1,3 +1,6 @@
+import os
+import subprocess
+import sys
 from collections.abc import AsyncIterable
 from pathlib import Path
 
@@ -58,6 +61,39 @@ def test_an_empty_prompt_is_not_sent(monkeypatch: pytest.MonkeyPatch) -> None:
         main([" "])
 
     assert stop.value.code == 2
+
+
+def test_bytes_in_the_prompt_that_are_not_text_are_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompts: list[str] = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(
+        harness.cli, "_run", lambda session, prompt, *_, **__: prompts.append(prompt)
+    )
+
+    main(["caf\udce9"])  # How Python passes on a byte that it cannot decode.
+
+    assert prompts == ["caf?"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows reports this differently")
+def test_a_reader_that_leaves_early_is_no_crash(tmp_path: Path) -> None:
+    read_end, write_end = os.pipe()
+    os.close(read_end)  # Like `harness --demo | head`, after head has left.
+
+    done = subprocess.run(
+        [sys.executable, "-c", "from harness.cli import main; exit(main(['--demo']))"],
+        cwd=tmp_path,
+        stdout=write_end,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    os.close(write_end)
+
+    assert (done.returncode, done.stderr) == (1, "")
+    assert not (tmp_path / "traces").exists()
 
 
 def test_a_prompt_needs_an_api_key(

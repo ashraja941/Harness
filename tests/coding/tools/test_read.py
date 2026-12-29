@@ -1,5 +1,6 @@
 import sys
 import tracemalloc
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -64,16 +65,11 @@ async def test_refuses_paths_outside_the_project(project: Path) -> None:
         assert "outside the project folder" in await refusal(project, path)
 
 
-async def test_refuses_links_that_lead_outside_the_project(project: Path) -> None:
-    link = project / "link"
-    if sys.platform == "win32":
-        # Normal Windows users may not create symlinks, but a junction works the same.
-        import _winapi
-
-        _winapi.CreateJunction(str(project.parent), str(link))
-    else:
-        link.symlink_to(project.parent)
-    assert (link / "private.txt").exists()
+async def test_refuses_links_that_lead_outside_the_project(
+    project: Path, link_folder: Callable[[Path, Path], None]
+) -> None:
+    link_folder(project / "link", project.parent)
+    assert (project / "link" / "private.txt").exists()
 
     assert "outside the project folder" in await refusal(project, "link/private.txt")
 
@@ -81,8 +77,9 @@ async def test_refuses_links_that_lead_outside_the_project(project: Path) -> Non
 async def test_refuses_env_files(project: Path) -> None:
     (project / ".env.local").write_text("KEY=secret", encoding="utf-8")
     (project / ".env.example").write_text("KEY=", encoding="utf-8")
+    (project / "src" / ".ENV").write_text("KEY=secret", encoding="utf-8")
 
-    for path in (".env", "src/../.env", ".env.local", ".ENV", "src/.env"):
+    for path in (".env", "src/../.env", ".env.local", ".ENV", "src/.ENV", "src/.env"):
         assert "may contain secrets" in await refusal(project, path)
     assert await read(project, ".env.example") == "KEY="
 

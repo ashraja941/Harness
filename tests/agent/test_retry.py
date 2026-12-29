@@ -54,6 +54,12 @@ def test_waits_double_until_the_retries_run_out() -> None:
     assert waits(policy, failure()) == [1, 2, 4, 8, None]
 
 
+def test_no_wait_is_longer_than_the_longest() -> None:
+    policy = RetryPolicy(max_retries=4, longest_wait_seconds=3)
+
+    assert waits(policy, failure()) == [1, 2, 3, 3, None]
+
+
 def test_jitter_moves_the_wait_both_ways_but_never_past_the_cap() -> None:
     policy = RetryPolicy(max_retries=6, first_wait_seconds=2, longest_wait_seconds=10)
 
@@ -70,3 +76,9 @@ def test_a_providers_wait_longer_than_the_longest_gives_up() -> None:
     policy = RetryPolicy(longest_wait_seconds=30)
 
     assert retry_wait(policy, 1, failure(retry_after=120), 1) is None
+
+
+def test_the_providers_wait_still_counts_as_a_retry() -> None:
+    policy = RetryPolicy(max_retries=1)
+
+    assert waits(policy, failure(retry_after=5)) == [5, None]

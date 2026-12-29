@@ -3,8 +3,8 @@
     uv run python scripts/check.py
 
 Claude Code also runs this with --hook each time it is about to stop, see
-.claude/settings.json. Then it only runs if Python files or settings changed since the
-last time everything passed, and exit code 2 sends the errors back to Claude.
+.claude/settings.json. Then it only runs if a file that is not a document changed since
+the last time everything passed, and exit code 2 sends the errors back to Claude.
 """
 
 import hashlib
@@ -28,11 +28,12 @@ CHECKS = [
 def main() -> int:
     if "--hook" in sys.argv:
         return run_as_hook(json.load(sys.stdin))
+    before = fingerprint()  # Not after the checks: a file may change during them.
     for check in CHECKS:
         print(f"> {' '.join(check)}", flush=True)
         if subprocess.run([sys.executable, "-m", *check], cwd=ROOT).returncode:
             return 1
-    remember(fingerprint())
+    remember(before)
     return 0
 
 
@@ -70,13 +71,19 @@ def find_failure() -> str | None:
 
 def fingerprint() -> str:
     """Changes whenever a file that the checks look at changes."""
-    files = [ROOT / "pyproject.toml", ROOT / "uv.lock"]
-    for folder in ("src", "tests", "scripts"):
-        files += sorted((ROOT / folder).rglob("*.py"))
+    # Every file that git does not ignore, because ruff checks the whole folder.
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        check=True,
+    )
     digest = hashlib.sha256()
-    for file in files:
-        digest.update(str(file.relative_to(ROOT)).encode())
-        digest.update(hashlib.sha256(file.read_bytes()).digest())
+    for name in sorted(set(listed.stdout.decode().split("\0"))):
+        file = ROOT / name
+        if file.is_file() and file.suffix != ".md":  # Deleted files are listed too.
+            digest.update(name.encode())
+            digest.update(hashlib.sha256(file.read_bytes()).digest())
     return digest.hexdigest()
 
 

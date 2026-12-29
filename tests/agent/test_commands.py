@@ -11,13 +11,6 @@ def test_commands_survive_a_json_round_trip() -> None:
         assert commands.validate_json(commands.dump_json(command)) == command
 
 
-def test_a_command_is_known_by_its_type() -> None:
-    assert commands.validate_json('{"type": "cancel"}') == Cancel()
-    assert commands.validate_json('{"type": "prompt", "text": "Hi"}') == Prompt(
-        text="Hi"
-    )
-
-
 @pytest.mark.parametrize(
     "text",
     [

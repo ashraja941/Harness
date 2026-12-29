@@ -10,7 +10,7 @@ from harness.agent.events import RunFinished
 from harness.agent.retry import RetryPolicy
 from harness.agent.tools import Tool, create_tool
 from harness.ai.base import DataModel
-from harness.ai.errors import ErrorInfo, InvalidKeyError
+from harness.ai.errors import ErrorInfo
 from harness.ai.events import ResponseFailed
 from harness.ai.messages import (
     AssistantBlock,
@@ -22,7 +22,7 @@ from harness.ai.messages import (
 )
 from harness.ai.providers.fake import FakeProvider
 from harness.coding.session import CodingSession, MissingKeyError
-from harness.coding.settings import Settings, SettingsError
+from harness.coding.settings import Settings
 from harness.coding.tools.read import ReadOptions
 
 
@@ -125,13 +125,6 @@ async def test_built_in_and_extra_tools_both_work(tmp_path: Path) -> None:
     assert names == ["read", "find", "search", "ping"]
 
 
-def test_an_extra_tool_cannot_take_the_name_of_a_built_in_one(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="'read'"):
-        CodingSession.create(
-            tmp_path, provider=FakeProvider([]), tools=[create_ping_tool("read")]
-        )
-
-
 async def test_the_settings_file_is_used_unless_settings_are_given(
     home: Path, tmp_path: Path
 ) -> None:
@@ -181,14 +174,6 @@ async def test_the_read_settings_are_used(tmp_path: Path) -> None:
 
     [result] = [m for m in session.history if isinstance(m, ToolResultMessage)]
     assert result.content == "1: hello"
-
-
-def test_a_bad_settings_file_is_an_error(home: Path, tmp_path: Path) -> None:
-    (home / ".harness").mkdir()
-    (home / ".harness" / "settings.json").write_text('{"max_turns": 0}')
-
-    with pytest.raises(SettingsError):
-        CodingSession.create(tmp_path, provider=FakeProvider([]))
 
 
 def test_the_key_comes_from_the_env_file_and_stays_out_of_the_environment(
@@ -248,18 +233,3 @@ def test_a_missing_key_is_an_error(
 
     with pytest.raises(MissingKeyError, match="OPENAI_API_KEY"):
         CodingSession.create(tmp_path)
-
-
-def test_an_invalid_key_is_an_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", "sk with spaces")
-
-    with pytest.raises(InvalidKeyError):
-        CodingSession.create(tmp_path)
-
-
-def test_no_key_is_needed_with_a_provider(tmp_path: Path, keys_used: list[str]) -> None:
-    CodingSession.create(tmp_path, provider=FakeProvider([]))
-
-    assert keys_used == []

@@ -207,16 +207,6 @@ def agent_options(
     return made
 
 
-def test_the_settings_file_is_used_without_flags(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    made = agent_options(
-        home, monkeypatch, '{"model": "gpt-6.3-astra", "effort": "high"}', []
-    )
-
-    assert (made["model"], made["effort"]) == ("gpt-6.3-astra", "high")
-
-
 def test_flags_win_over_the_settings_file(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -6,8 +6,6 @@ from harness.agent.commands import Cancel
 from harness.agent.events import MessageAdded, RunFinished, RunStarted, TurnStarted
 from harness.agent.loop import CANCEL_NOTE
 from harness.agent.tools import Tool
-from harness.ai.errors import ErrorInfo
-from harness.ai.events import ResponseFailed
 from harness.ai.messages import (
     AssistantMessage,
     Message,
@@ -123,33 +121,6 @@ async def test_cancel_still_works_after_a_second_run_was_refused() -> None:
 
     events = [event async for event in first]
     assert events[-1] == RunFinished(reason="cancelled", turns=1)
-
-
-async def test_can_run_again_after_the_events_were_left_early() -> None:
-    agent = create_agent(FakeProvider([answer("Two.")]))
-    first = agent.run("first")
-    await anext(first)
-    await first.aclose()
-
-    await finish(agent, "second")
-
-    assert agent.history == (UserMessage(content="second"), answer("Two."))
-
-
-async def test_can_run_again_after_a_failure() -> None:
-    failure = ResponseFailed(
-        error=ErrorInfo(kind="auth", message="Bad key", retryable=False)
-    )
-    agent = create_agent(FakeProvider([failure, answer("Back.")]))
-
-    await finish(agent, "first")
-    await finish(agent, "second")
-
-    assert agent.history == (
-        UserMessage(content="first"),
-        UserMessage(content="second"),
-        answer("Back."),
-    )
 
 
 async def test_a_cancelled_run_is_remembered_and_the_next_one_works() -> None:

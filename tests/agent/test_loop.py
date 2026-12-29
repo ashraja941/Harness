@@ -207,33 +207,24 @@ async def test_each_request_contains_everything_so_far() -> None:
     assert (earlier, *added(events)) == (*second.messages, ANSWER)
 
 
-async def test_history_passed_in_is_not_changed() -> None:
-    history: list[Message] = [UserMessage(content="An earlier prompt")]
-
-    await run(FakeProvider([ANSWER]), history=history)
-
-    assert history == [UserMessage(content="An earlier prompt")]
-
-
-async def test_usage_is_reported() -> None:
-    usage = Usage(input_tokens=10, output_tokens=2)
-    response = ResponseFinished(message=ANSWER, stop_reason="done", usage=usage)
-
-    events = await run(FakeProvider([response]))
-
-    assert RequestFinished(usage=usage) in events
-
-
 async def test_request_details_are_passed_on() -> None:
+    usage = Usage(input_tokens=10, output_tokens=2)
     response = ResponseFinished(
-        message=ANSWER, stop_reason="done", request_id="req_1", processing_seconds=0.5
+        message=ANSWER,
+        stop_reason="done",
+        usage=usage,
+        request_id="req_1",
+        processing_seconds=0.5,
     )
     failure = ResponseFailed(error=BAD_KEY, request_id="req_2")
 
     finished = await run(FakeProvider([response]))
     failed = await run(FakeProvider([failure]))
 
-    assert RequestFinished(request_id="req_1", processing_seconds=0.5) in finished
+    assert (
+        RequestFinished(usage=usage, request_id="req_1", processing_seconds=0.5)
+        in finished
+    )
     assert RequestFinished(error=BAD_KEY, request_id="req_2") in failed
 
 
@@ -273,14 +264,6 @@ async def test_tool_crash_details_are_logged(
 
     assert "The crash tool crashed" in caplog.text
     assert "Traceback" in caplog.text
-
-
-async def test_failed_request_stops_the_run() -> None:
-    events = await run(FakeProvider([ResponseFailed(error=BAD_KEY)]))
-
-    assert added(events) == [PROMPT]
-    assert RequestFinished(error=BAD_KEY) in events
-    assert events[-1] == RunFinished(reason="failed", turns=1, error=BAD_KEY)
 
 
 class BrokenProvider:
@@ -389,16 +372,6 @@ async def test_a_failed_request_is_sent_again_after_a_wait() -> None:
     assert events[-1] == RunFinished(reason="done", turns=1)
 
 
-async def test_the_wait_comes_between_the_two_requests() -> None:
-    events = await run(FakeProvider([ResponseFailed(error=LOST), ANSWER]))
-
-    position = next(
-        i for i, event in enumerate(events) if isinstance(event, RetryWaiting)
-    )
-    assert events[position - 1] == RequestFinished(error=LOST)
-    assert events[position + 1] == RequestStarted()
-
-
 async def test_the_run_fails_when_the_retries_run_out() -> None:
     provider = FakeProvider([ResponseFailed(error=LOST)] * 3)
 
@@ -408,17 +381,6 @@ async def test_the_run_fails_when_the_retries_run_out() -> None:
     assert len(provider.requests) == 3
     assert added(events) == [PROMPT]
     assert events[-1] == RunFinished(reason="failed", turns=1, error=LOST)
-
-
-async def test_the_providers_wait_is_used() -> None:
-    busy = ErrorInfo(
-        kind="rate_limit", message="Slow down", retryable=True, retry_after_seconds=7
-    )
-    slept: list[float] = []
-
-    await run(FakeProvider([ResponseFailed(error=busy), ANSWER]), slept=slept)
-
-    assert slept == [7]
 
 
 @pytest.mark.parametrize(

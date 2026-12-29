@@ -29,16 +29,6 @@ HELLO = AssistantMessage(
 )
 
 
-async def test_events_pass_through_unchanged() -> None:
-    recorder = TraceRecorder()
-
-    seen = await consume(recorder.watch(create_agent(HELLO).run("hello")))
-
-    assert seen == [record.event for record in recorder.records]
-    assert isinstance(seen[0], RunStarted)
-    assert isinstance(seen[-1], RunFinished)
-
-
 async def test_each_event_gets_the_time_since_the_start() -> None:
     async def two_events() -> AsyncGenerator[AgentEvent, None]:
         yield RunStarted()

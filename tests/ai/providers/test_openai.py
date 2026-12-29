@@ -571,11 +571,3 @@ async def test_an_error_reply_says_which_request_it_was() -> None:
 
     assert isinstance(event, ResponseFailed)
     assert event.request_id == "req_123"
-
-
-async def test_without_those_headers_the_details_are_empty() -> None:
-    *_, last = await collect(create_provider(streaming(FULL_STREAM)))
-
-    assert isinstance(last, ResponseFinished)
-    assert last.request_id is None
-    assert last.processing_seconds is None

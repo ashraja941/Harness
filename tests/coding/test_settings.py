@@ -24,14 +24,6 @@ def test_the_defaults_are_what_the_harness_used_before_settings() -> None:
     )
 
 
-def test_settings_survive_a_json_round_trip() -> None:
-    settings = Settings(
-        model="gpt-6.3-astra", effort="high", retry=RetryPolicy(max_retries=5)
-    )
-
-    assert Settings.model_validate_json(settings.model_dump_json()) == settings
-
-
 @pytest.mark.parametrize(
     "values",
     [

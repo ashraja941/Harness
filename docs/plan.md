@@ -101,7 +101,7 @@ use it together.
 - **Line numbers and the total are settings,** `read.line_numbers` (off) and
   `read.show_total` (on), so that we can compare how well the agent works with each.
 - **`find` and `search` stay when the shell arrives,** so that agents which may only read
-  can explore without one. Pi gives its example planner the same tools. They keep `.env`
+  can explore without one. Pi gives its example planner the same tools. They keep secrets
   from the model only as long as it has no shell. Measure later if they are worth their
   tokens next to a shell.
 - **They run ripgrep, from the `ripgrep-bin` package,** so it is installed with the
@@ -109,6 +109,10 @@ use it together.
   its version is fixed and only changed on purpose. Pi downloads ripgrep instead.
 - **ripgrep searches, our code decides what the model sees.** Every path that comes back
   goes through the same check as in `read`.
+
+- **Files that often hold secrets are refused by name,** such as `.env`, `.envrc`,
+  `*.pem`, `*.key` and SSH keys. No list is complete, and a shell gets around it, so the
+  shell needs approval of its own.
 
 ### Cancelling
 
@@ -129,6 +133,7 @@ use it together.
 - **The adapter advises, the loop decides.** The adapter says what went wrong, whether
   trying again could help and how long to wait. The loop retries and reports each try.
 - **No retry once anything was streamed.** The run fails and the user decides.
+- **A refusal is a failure,** not an empty answer, so a script can tell the difference.
 - **Exit codes only say whether it worked,** as in Pi, Claude Code and Codex. The reason
   is in the output and the trace.
 

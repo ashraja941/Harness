@@ -109,7 +109,6 @@ use it together.
   its version is fixed and only changed on purpose. Pi downloads ripgrep instead.
 - **ripgrep searches, our code decides what the model sees.** Every path that comes back
   goes through the same check as in `read`.
-
 - **Files that often hold secrets are refused by name,** such as `.env`, `.envrc`,
   `*.pem`, `*.key` and SSH keys. No list is complete, and a shell gets around it, so the
   shell needs approval of its own.

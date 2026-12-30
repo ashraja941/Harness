@@ -91,15 +91,27 @@ async def test_refuses_other_windows_names_for_env_files(project: Path) -> None:
 
 
 async def test_explains_files_it_cannot_read(project: Path) -> None:
-    (project / "image.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff")
     (project / "zeros.bin").write_bytes(b"\0\0\0")
     (project / "half.txt").write_bytes("caf\u00e9".encode()[:-1])
 
     assert await refusal(project, "nope.txt") == "nope.txt does not exist."
     assert await refusal(project, "src") == "src is a folder, not a file."
-    assert await refusal(project, "image.png") == "image.png is not a text file."
     assert await refusal(project, "zeros.bin") == "zeros.bin is not a text file."
     assert await refusal(project, "half.txt") == "half.txt is not a text file."
+
+
+async def test_says_what_a_file_is_whatever_its_name(project: Path) -> None:
+    (project / "notes.txt").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff")
+    # A PDF can begin with a lot of plain text, so it must not be shown as text.
+    (project / "report.md").write_bytes(b"%PDF-1.7\nplain text\n")
+
+    assert await refusal(project, "notes.txt") == (
+        "notes.txt is a PNG image. Images cannot be shown yet."
+    )
+    for part in ({}, {"offset": 2}):
+        assert await refusal(project, "report.md", **part) == (
+            "report.md is a PDF document. This tool only reads text."
+        )
 
 
 async def test_reads_part_of_a_file(project: Path) -> None:

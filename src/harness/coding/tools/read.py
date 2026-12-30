@@ -8,6 +8,7 @@ from pydantic import ConfigDict, Field
 
 from harness.agent.tools import Tool, ToolError, create_tool
 from harness.ai.base import DataModel
+from harness.coding.tools.file_types import LONGEST_START, recognize
 from harness.coding.tools.paths import find_allowed_path
 
 # The most that one call returns, whichever comes first.
@@ -74,6 +75,9 @@ def _read_text(folder: Path, arguments: ReadArguments, options: ReadOptions) -> 
         if not path.is_file():
             raise ToolError(f"{requested} does not exist.")
         with path.open("rb") as file:
+            if kind := recognize(file.read(LONGEST_START)):
+                raise ToolError(f"{requested} is {kind}")
+            file.seek(0)
             return _read_part(file, arguments, options)
     except UnicodeDecodeError as error:
         raise ToolError(f"{requested} is not a text file.") from error

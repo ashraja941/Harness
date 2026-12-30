@@ -17,6 +17,8 @@ _OTHERS = {
     b"7z\xbc\xaf\x27\x1c": "a 7z archive",
     b"SQLite format 3\0": "a SQLite database",
     b"\x7fELF": "a program",
+    b"\xcf\xfa\xed\xfe": "a macOS program",
+    b"\xca\xfe\xba\xbe": "a macOS program or a Java class",
 }
 
 

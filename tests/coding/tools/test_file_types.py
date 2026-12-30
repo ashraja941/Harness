@@ -31,6 +31,8 @@ def create_zip(first_file: str) -> bytes:
         (b"SQLite format 3\0", "a SQLite database"),
         (b"\x7fELF\2", "a program"),
         (b"MZ\x90\0", "a Windows program"),
+        (b"\xcf\xfa\xed\xfe\x0c", "a macOS program"),
+        (b"\xca\xfe\xba\xbe\0", "a macOS program or a Java class"),
     ],
 )
 def test_recognizes_files_that_are_not_text(start: bytes, kind: str) -> None:
@@ -40,8 +42,6 @@ def test_recognizes_files_that_are_not_text(start: bytes, kind: str) -> None:
 
 
 def test_recognizes_the_python_that_runs_this() -> None:
-    if sys.platform == "darwin":
-        pytest.skip("macOS programs start in many ways, and we know none of them")
     with Path(sys.executable).open("rb") as file:
         result = recognize(file.read(LONGEST_START))
 

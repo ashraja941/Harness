@@ -24,6 +24,10 @@ RIPGREP = Path(sysconfig.get_path("scripts")) / (
 # The longest piece of output that we keep in memory, such as one line of a file.
 LONGEST_OUTPUT = 10 * 1024 * 1024
 
+# How many characters the options may have together. Windows allows about 32,000 for a
+# whole command, and escaping can double them.
+LONGEST_OPTIONS = 10_000
+
 
 async def run_ripgrep(
     start: Path,
@@ -53,6 +57,10 @@ async def run_ripgrep(
         # ripgrep finds nothing for a pattern that starts with "./".
         command.append("--glob=" + re.sub(r"^(!?)(\./)+", r"\1", files))
     command.append("--glob=!.git")  # The last one wins, so `files` cannot undo it.
+
+    options_text = "".join(command)
+    if "\0" in options_text or len(options_text) > LONGEST_OPTIONS:
+        raise ToolError("The pattern is too long, or has a zero byte in it.")
 
     process = await asyncio.create_subprocess_exec(
         RIPGREP,

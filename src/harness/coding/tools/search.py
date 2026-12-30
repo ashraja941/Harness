@@ -63,8 +63,8 @@ def create_search_tool(folder: Path) -> Tool:
         name="search",
         description=(
             "Search the text of files in the project. Returns each matching line as "
-            f"`path:line number: text`, at most {MAX_MATCHES}. Skips files that "
-            "`.gitignore` leaves out."
+            f"`path:line number: text`, at most {MAX_MATCHES}. Skips links, and "
+            "files that `.gitignore` leaves out."
         ),
         arguments=SearchArguments,
         run=search,

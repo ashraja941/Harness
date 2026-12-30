@@ -19,7 +19,7 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[Process]:
     create = asyncio.create_subprocess_exec
 
     async def create_and_remember(*args: object, **options: object) -> Process:
-        process = await create(*args, **options)  # type: ignore[arg-type]
+        process = await create(*args, **options)  # type: ignore[arg-type]  # only passed on
         processes.append(process)
         return process
 
@@ -124,3 +124,16 @@ def test_a_problem_is_never_shown_as_no_results() -> None:
     results.add("a")
     text = results.to_text(["access denied", "access denied"], if_empty="No matches.")
     assert text == "a\n\n[Some results may be missing: access denied]"
+
+
+async def test_a_pattern_that_no_program_can_be_given_is_refused(
+    tmp_path: Path,
+) -> None:
+    for pattern in ("a\0b", "x" * 1_000_000):
+        with pytest.raises(ToolError, match="too long, or has a zero byte"):
+            await create_search_tool(tmp_path).run({"pattern": pattern})
+
+    # Even if every character has to be escaped.
+    (tmp_path / "a.txt").write_text('"' * 9_000)
+    text = await create_search_tool(tmp_path).run({"pattern": '"' * 9_000})
+    assert text.startswith("a.txt:1: ")

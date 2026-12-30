@@ -37,7 +37,7 @@ def create_find_tool(folder: Path) -> Tool:
         name="find",
         description=(
             "Find files in the project by name, or list a folder. Returns at most "
-            f"{MAX_FILES} paths. Skips files that `.gitignore` leaves out."
+            f"{MAX_FILES} paths. Skips links, and files that `.gitignore` leaves out."
         ),
         arguments=FindArguments,
         run=find,

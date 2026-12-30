@@ -1,4 +1,3 @@
-import sys
 import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
@@ -132,7 +131,6 @@ async def test_refuses_env_files(project: Path) -> None:
     assert await read(project, ".env.example") == "KEY="
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="these names only work on Windows")
 async def test_refuses_other_windows_names_for_env_files(project: Path) -> None:
     for path in (".env.", ".env ", ".env::$DATA", ".env:other"):
         assert "may contain secrets" in await refusal(project, path)

@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from time import monotonic
+from typing import override
 
 import pytest
 from keyboard import press
@@ -42,6 +43,7 @@ class PausingProvider(FakeProvider):
         super().__init__(responses)
         self.gate = asyncio.Event()
 
+    @override
     async def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
         pieces = 0
         async for event in super().stream(request):

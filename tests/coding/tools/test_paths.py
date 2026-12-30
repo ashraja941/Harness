@@ -35,12 +35,13 @@ def test_strange_paths_are_refused_and_are_not_a_crash(tmp_path: Path) -> None:
 def test_links_to_themselves_and_pipes_are_refused(tmp_path: Path) -> None:
     if sys.platform == "win32":  # Not a decorator, which mypy would not understand.
         pytest.skip("Windows has no such files")
-    (tmp_path / "loop").symlink_to("loop")
-    os.mkfifo(tmp_path / "pipe")
+    else:  # Without it, mypy on Windows calls the rest unreachable.
+        (tmp_path / "loop").symlink_to("loop")
+        os.mkfifo(tmp_path / "pipe")
 
-    for name in ("loop", "pipe"):
-        with pytest.raises(ToolError):
-            find_searchable_path(tmp_path, name)
+        for name in ("loop", "pipe"):
+            with pytest.raises(ToolError):
+                find_searchable_path(tmp_path, name)
 
 
 def test_only_existing_paths_outside_git_can_be_searched(tmp_path: Path) -> None:

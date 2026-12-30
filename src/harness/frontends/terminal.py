@@ -18,7 +18,7 @@ import re
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 from time import monotonic
-from typing import ClassVar
+from typing import ClassVar, override
 
 from textual import events
 from textual.app import App, ComposeResult
@@ -41,7 +41,7 @@ LEAVE_SECONDS = 2.0
 class PromptBox(TextArea):
     """A text box where Enter sends, and Ctrl+J starts a new line."""
 
-    BINDINGS = [
+    BINDINGS: ClassVar[list[BindingType]] = [
         Binding("pageup", "app.scroll_transcript(-1)", "Scroll up", show=False),
         Binding("pagedown", "app.scroll_transcript(1)", "Scroll down", show=False),
     ]
@@ -115,6 +115,7 @@ class TerminalApp(App[None]):
 
     # What is on the screen, from top to bottom.
 
+    @override
     def compose(self) -> ComposeResult:
         yield self._transcript
         yield self._waiting_list
@@ -167,6 +168,7 @@ class TerminalApp(App[None]):
             self._box.clear()
         self.notify("Press Ctrl+C again to leave.", timeout=LEAVE_SECONDS)
 
+    @override
     async def action_quit(self) -> None:
         """Leave, after stopping a run that is going. Asking twice leaves at once."""
         if self._busy and not self._leaving:

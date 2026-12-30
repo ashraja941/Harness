@@ -55,5 +55,6 @@ def _show(folder: Path, found: list[Path], problems: list[str]) -> str:
 
 def _directly_in(root: Path, files: list[Path]) -> list[Path]:
     """The files and folders directly in `root`. ripgrep itself never lists folders."""
-    names = dict.fromkeys(path.relative_to(root).parts[0] for path in files)
+    first_parts = (path.relative_to(root).parts[0] for path in files)
+    names: dict[str, None] = dict.fromkeys(first_parts)
     return [root / name for name in names]

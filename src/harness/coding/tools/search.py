@@ -1,9 +1,8 @@
 import base64
-import json
 from contextlib import aclosing
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from harness.agent.tools import Tool, create_tool
 from harness.ai.base import DataModel
@@ -72,23 +71,52 @@ def create_search_tool(folder: Path) -> Tool:
     )
 
 
+# What ripgrep writes with --json, as far as we use it.
+
+
+class _Event(BaseModel):
+    type: str
+
+
+class _Text(BaseModel):
+    """Either `text`, or `bytes` in base64 if it is not UTF-8."""
+
+    text: str | None = None
+    bytes: str = ""
+
+
+class _Submatch(BaseModel):
+    start: int
+
+
+class _Match(BaseModel):
+    path: _Text
+    lines: _Text
+    line_number: int
+    submatches: tuple[_Submatch, ...]
+
+
+class _MatchEvent(BaseModel):
+    data: _Match
+
+
 def _read_match(event: bytes) -> tuple[str, int, str] | None:
     """The path, line number and line, or None if this is not a match we can show."""
-    details = json.loads(event)
-    if details["type"] != "match":
+    # Read twice, because ripgrep's other events hold something else in `data`.
+    if _Event.model_validate_json(event).type != "match":
         return None
-    data = details["data"]
-    path = data["path"].get("text")
-    if path is None:
+    match = _MatchEvent.model_validate_json(event).data
+    if match.path.text is None:
         return None  # The name is not valid text, so `read` could not open it either.
 
-    # ripgrep sends base64 for a line that is not UTF-8.
-    text = data["lines"].get("text")
-    line = base64.b64decode(data["lines"]["bytes"]) if text is None else text.encode()
+    if match.lines.text is not None:
+        line = match.lines.text.encode()
+    else:
+        line = base64.b64decode(match.lines.bytes)
     if b"\0" in line:
         return None  # Not a text file.
-    first = data["submatches"][0]["start"] if data["submatches"] else 0
-    return path, data["line_number"], _shorten(line.rstrip(b"\r\n"), first)
+    first = match.submatches[0].start if match.submatches else 0
+    return match.path.text, match.line_number, _shorten(line.rstrip(b"\r\n"), first)
 
 
 def _shorten(line: bytes, match_start: int) -> str:

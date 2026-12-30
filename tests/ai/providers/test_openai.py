@@ -1,8 +1,9 @@
 import json
-from typing import Any
+from collections.abc import Callable
 
 import httpx
 import pytest
+from pydantic import JsonValue
 
 from harness.ai.errors import ErrorInfo
 from harness.ai.events import (
@@ -43,7 +44,10 @@ REQUEST = ModelRequest(
     messages=(UserMessage(content="What does the README say?"),),
     tools=(READ_SPEC,),
 )
-REASONING_ITEM: dict[str, Any] = {
+type Handler = Callable[[httpx.Request], httpx.Response]
+"""Answers a request in place of OpenAI."""
+
+REASONING_ITEM: dict[str, JsonValue] = {
     "type": "reasoning",
     "id": "rs_1",
     "summary": [{"type": "summary_text", "text": "I should read it."}],
@@ -136,7 +140,7 @@ def test_another_providers_data_is_not_sent() -> None:
 # Reading the stream
 
 
-def sse(*events: dict[str, Any]) -> str:
+def sse(*events: dict[str, JsonValue]) -> str:
     """A body in server-sent events format, as OpenAI sends it."""
     return "".join(
         f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events
@@ -144,18 +148,17 @@ def sse(*events: dict[str, Any]) -> str:
 
 
 def create_provider(
-    handler: Any, seen: list[httpx.Request] | None = None
+    handler: Handler, seen: list[httpx.Request] | None = None
 ) -> OpenAIProvider:
     def record(request: httpx.Request) -> httpx.Response:
         if seen is not None:
             seen.append(request)
-        result: httpx.Response = handler(request)
-        return result
+        return handler(request)
 
     return OpenAIProvider("sk-test", transport=httpx.MockTransport(record))
 
 
-def streaming(body: str) -> Any:
+def streaming(body: str) -> Handler:
     return lambda request: httpx.Response(200, text=body)
 
 
@@ -382,9 +385,44 @@ async def test_arguments_that_are_not_json_fail_the_response() -> None:
     assert "not a JSON object" in event.error.message
 
 
+@pytest.mark.parametrize(
+    ("event", "problem"),
+    [
+        ([1], "Input should be"),
+        ({"type": "response.output_text.delta"}, "delta: Field required"),
+        ({"type": "response.output_text.delta", "delta": {"key": "sk-test"}}, "delta:"),
+        ({"type": "response.output_item.done", "item": None}, "item:"),
+        ({"type": "response.completed", "response": {"usage": {}}}, "input_tokens:"),
+    ],
+)
+async def test_an_event_with_the_wrong_shape_is_explained_without_the_key(
+    event: JsonValue, problem: str
+) -> None:
+    body = f"data: {json.dumps(event)}\n\n"
+
+    [failure] = await collect(create_provider(streaming(body)))
+
+    assert isinstance(failure, ResponseFailed)
+    assert "OpenAI sent something unexpected." in failure.error.message
+    assert problem in failure.error.message
+    assert "sk-test" not in failure.error.message
+
+
+async def test_a_piece_of_an_unannounced_call_is_skipped() -> None:
+    delta = "response.function_call_arguments.delta"
+    body = sse(
+        {"type": delta, "item_id": "fc_1", "delta": "{"},
+        {"type": "response.completed", "response": {"status": "completed"}},
+    )
+
+    [event] = await collect(create_provider(streaming(body)))
+
+    assert isinstance(event, ResponseFinished)
+
+
 async def test_a_refusal_is_a_failure_and_not_an_empty_answer() -> None:
-    item = {"type": "message", "id": "msg_1", "content": []}
-    refusal = {"type": "refusal", "refusal": "I can't help with that."}
+    item: dict[str, JsonValue] = {"type": "message", "id": "msg_1", "content": []}
+    refusal: JsonValue = {"type": "refusal", "refusal": "I can't help with that."}
     body = sse(
         {"type": "response.output_item.added", "item": item},
         {"type": "response.output_item.done", "item": item | {"content": [refusal]}},
@@ -432,7 +470,7 @@ async def test_half_a_character_is_replaced() -> None:
 
 def error_reply(
     status: int, code: str, message: str, headers: dict[str, str] | None = None
-) -> Any:
+) -> Handler:
     body = {"error": {"code": code, "message": message}}
     return lambda request: httpx.Response(status, json=body, headers=headers)
 
@@ -530,10 +568,12 @@ async def test_how_long_openai_asked_us_to_wait(
             "rate_limit",
         ),
         ({"type": "error", "code": "something_new", "message": "?"}, "unknown"),
+        ({"type": "error", "error": "bad gateway"}, "unknown"),
+        ({"type": "response.failed", "response": {"error": "bad gateway"}}, "unknown"),
     ],
 )
 async def test_errors_inside_the_stream_get_the_same_kinds(
-    event: dict[str, Any], kind: str
+    event: dict[str, JsonValue], kind: str
 ) -> None:
     [failure] = await collect(create_provider(streaming(sse(event))))
 
@@ -542,7 +582,7 @@ async def test_errors_inside_the_stream_get_the_same_kinds(
 
 
 @pytest.mark.parametrize("body", [{"error": "bad gateway"}, ["bad gateway"]])
-async def test_an_error_reply_can_be_any_json(body: Any) -> None:
+async def test_an_error_reply_can_be_any_json(body: JsonValue) -> None:
     provider = create_provider(lambda request: httpx.Response(502, json=body))
 
     [event] = await collect(provider)

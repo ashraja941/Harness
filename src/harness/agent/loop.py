@@ -299,9 +299,8 @@ async def _run_tool(
         if content is None and cancel.is_set():
             return None
         # Inside the `try`, because a tool can return something that is not text.
-        return ToolResultMessage.model_validate(
-            {"tool_call_id": call.id, "content": content}
-        )
+        result: dict[str, object] = {"tool_call_id": call.id, "content": content}
+        return ToolResultMessage.model_validate(result)
     except ToolError as error:
         return _error_result(call, str(error))
     except Exception as error:

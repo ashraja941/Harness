@@ -86,4 +86,5 @@ class FakeProvider:
 
 def _split_into_words(text: str) -> list[str]:
     """Split text into pieces, like a real stream, without losing any spaces."""
-    return re.findall(r"\s*\S+|\s+", text)
+    pieces: list[str] = re.findall(r"\s*\S+|\s+", text)
+    return pieces

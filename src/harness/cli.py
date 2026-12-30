@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from types import FrameType
+from typing import TextIO
 
 from harness.agent.events import RunFinished
 from harness.ai.errors import InvalidKeyError
@@ -40,6 +41,20 @@ exit codes:
   {EXIT_NO_ANSWER}    no final answer: it failed, was cut off or hit the turn limit
   {EXIT_USAGE}    used wrongly, nothing was sent: bad flags, settings or API key
   {EXIT_INTERRUPTED}  stopped with Ctrl+C"""
+
+
+EFFORTS = ("low", "medium", "high")
+
+
+class Options(argparse.Namespace):
+    """The flags, with the names that argparse gives them. Without this list they
+    would have no types."""
+
+    prompt: str | None = None
+    demo: bool = False
+    model: str | None = None
+    effort: str | None = None
+    trace: bool = False
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -78,7 +93,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--effort",
-        choices=["low", "medium", "high"],
+        choices=EFFORTS,
         help="how hard the model thinks "
         f"(now: {settings.effort or "the model's own default"})",
     )
@@ -87,7 +102,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         action="store_true",
         help="save every event to traces/ (always done when a run fails)",
     )
-    options = parser.parse_args(arguments)
+    options = parser.parse_args(arguments, namespace=Options())
     if options.prompt is not None and not options.prompt.strip():
         parser.error("the prompt is empty")
     # Flags win over the settings file. A flag that was not given is None.
@@ -103,7 +118,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     if options.demo:
         session = CodingSession(
             folder,
-            settings=settings.model_copy(update={"model": "scripted"}),
+            settings=apply_overrides(settings, {"model": "scripted"}),
             provider=create_demo_provider(),
         )
         return _run(session, PROMPT, folder, trace=options.trace)
@@ -176,7 +191,8 @@ def _run(session: CodingSession, prompt: str, folder: Path, *, trace: bool) -> i
             raise
         # That is no crash. Python would try to write the rest once more when it exits,
         # so give it nowhere to go.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        output: int = sys.stdout.fileno()
+        os.dup2(os.open(os.devnull, os.O_WRONLY), output)
         crashed = False
         return EXIT_NO_ANSWER
     finally:
@@ -234,7 +250,8 @@ def _save_trace(recorder: TraceRecorder, folder: Path) -> None:
 
 def _in_terminal() -> bool:
     """False if input or output is a file or a pipe, where no app can be shown."""
-    return sys.stdin.isatty() and sys.stdout.isatty()
+    streams: list[TextIO] = [sys.stdin, sys.stdout]
+    return all(stream.isatty() for stream in streams)
 
 
 def _use_utf8_output() -> None:

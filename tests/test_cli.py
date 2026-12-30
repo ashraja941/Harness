@@ -6,6 +6,7 @@ import sys
 import threading
 from collections.abc import AsyncIterable, AsyncIterator
 from pathlib import Path
+from typing import override
 
 import pytest
 
@@ -280,6 +281,7 @@ def test_ctrl_c_cancels_the_run_and_saves_a_complete_trace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     class SilentProvider(FakeProvider):
+        @override
         async def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
             # From another thread and a little later, when the program only waits.
             threading.Timer(0.05, press_ctrl_c).start()

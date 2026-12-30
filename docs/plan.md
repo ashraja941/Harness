@@ -101,7 +101,10 @@ use it together.
 - **A failing tool does not stop the others.** Its error goes back to the model, which
   decides what to do.
 - **Tools run one at a time,** in the order the model asked for them.
-- **The turn limit is 50** unless the settings say otherwise.
+- **The turn limit is 50** unless the settings say otherwise. A follow-up is a new task, so
+  the count starts again.
+- **Steering messages go in all at once, follow-ups one at a time,** so that each task is
+  finished before the next one. Pi takes one at a time for both.
 
 ### Tools
 

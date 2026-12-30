@@ -1,9 +1,19 @@
+from collections.abc import Callable
+
 import pytest
 from pydantic import JsonValue
 
 from harness.agent.agent import Agent
-from harness.agent.commands import Cancel
-from harness.agent.events import MessageAdded, RunFinished, RunStarted, TurnStarted
+from harness.agent.commands import Cancel, FollowUp, Steer, Waiting
+from harness.agent.events import (
+    AgentEvent,
+    MessageAdded,
+    RequestStarted,
+    RunFinished,
+    RunStarted,
+    ToolStarted,
+    TurnStarted,
+)
 from harness.agent.loop import CANCEL_NOTE
 from harness.agent.tools import Tool
 from harness.ai.messages import (
@@ -24,7 +34,17 @@ def answer(text: str) -> AssistantMessage:
     )
 
 
-def create_agent(provider: FakeProvider, history: tuple[Message, ...] = ()) -> Agent:
+READ_CALL = AssistantMessage(
+    provider="fake",
+    model="fake",
+    content=(ToolCallBlock(id="call_1", name="read", arguments={}),),
+)
+READ_RESULT = ToolResultMessage(tool_call_id="call_1", content="# Harness")
+
+
+def create_agent(
+    provider: FakeProvider, history: tuple[Message, ...] = (), max_turns: int = 50
+) -> Agent:
     async def read(arguments: dict[str, JsonValue]) -> str:
         return "# Harness"
 
@@ -35,6 +55,7 @@ def create_agent(provider: FakeProvider, history: tuple[Message, ...] = ()) -> A
         system="Be helpful.",
         tools=[Tool(spec=spec, run=read)],
         history=history,
+        max_turns=max_turns,
     )
 
 
@@ -162,3 +183,133 @@ async def test_cancel_when_nothing_is_running_is_ignored() -> None:
     await finish(agent, "first")
 
     assert agent.history == (UserMessage(content="first"), answer("One."))
+
+
+async def run_and_send(
+    agent: Agent,
+    when: Callable[[AgentEvent], bool],
+    *commands: Cancel | Steer | FollowUp,
+) -> list[AgentEvent]:
+    """Run "go", and send the commands the first time an event matches."""
+    events: list[AgentEvent] = []
+    unsent = list(commands)
+    async for event in agent.run("go"):
+        events.append(event)
+        if when(event):
+            for command in unsent:
+                agent.send(command)
+            unsent.clear()
+    assert not unsent, "no event matched"
+    return events
+
+
+async def test_steering_during_a_reply_goes_in_after_its_tools() -> None:
+    provider = FakeProvider([READ_CALL, answer("Done.")])
+
+    await run_and_send(
+        create_agent(provider),
+        lambda event: isinstance(event, RequestStarted),
+        Steer(text="a"),
+        Steer(text="b"),
+    )
+
+    assert provider.requests[1].messages == (
+        UserMessage(content="go"),
+        READ_CALL,
+        READ_RESULT,
+        UserMessage(content="a"),
+        UserMessage(content="b"),
+    )
+
+
+async def test_steering_during_a_tool_goes_in_after_its_result() -> None:
+    provider = FakeProvider([READ_CALL, answer("Done.")])
+
+    await run_and_send(
+        create_agent(provider),
+        lambda event: isinstance(event, ToolStarted),
+        Steer(text="a"),
+    )
+
+    assert provider.requests[1].messages[-2:] == (READ_RESULT, UserMessage(content="a"))
+
+
+async def test_steering_goes_first_and_then_one_follow_up_after_each_answer() -> None:
+    answers = [answer("1"), answer("2"), answer("3"), answer("4")]
+    agent = create_agent(FakeProvider([READ_CALL, *answers]))
+
+    events = await run_and_send(
+        agent,
+        lambda event: event == TurnStarted(number=2),
+        FollowUp(text="b"),
+        FollowUp(text="c"),
+        Steer(text="a"),
+    )
+
+    assert agent.history[3:] == (
+        answers[0],
+        UserMessage(content="a"),
+        answers[1],
+        UserMessage(content="b"),
+        answers[2],
+        UserMessage(content="c"),
+        answers[3],
+    )
+    assert events[-1] == RunFinished(reason="done", turns=5)
+    assert agent.waiting == Waiting()
+
+
+async def test_a_follow_up_does_not_go_in_while_the_agent_works() -> None:
+    provider = FakeProvider([READ_CALL, answer("Done."), answer("More.")])
+
+    await run_and_send(
+        create_agent(provider),
+        lambda event: isinstance(event, ToolStarted),
+        FollowUp(text="later"),
+    )
+
+    assert provider.requests[1].messages[-1] == READ_RESULT
+    assert provider.requests[2].messages[-1] == UserMessage(content="later")
+
+
+async def test_only_a_follow_up_gets_turns_of_its_own() -> None:
+    replies = [answer("Done."), READ_CALL, READ_CALL, READ_CALL]
+
+    for command, turns in ((Steer(text="a"), 2), (FollowUp(text="a"), 3)):
+        events = await run_and_send(
+            create_agent(FakeProvider(replies), max_turns=2),
+            lambda event: isinstance(event, RequestStarted),
+            command,
+        )
+        assert events[-1] == RunFinished(reason="turn_limit", turns=turns)
+
+
+async def test_messages_wait_after_a_cancel_and_can_be_taken_back() -> None:
+    agent = create_agent(FakeProvider([]))
+
+    await run_and_send(
+        agent,
+        lambda event: isinstance(event, RequestStarted),
+        FollowUp(text="b"),
+        Steer(text="a"),
+        Cancel(),
+    )
+
+    waiting = Waiting(steering=("a",), follow_ups=("b",))
+    assert agent.waiting == waiting
+    assert agent.take_waiting() == waiting
+    assert agent.waiting == Waiting()
+
+
+async def test_a_message_sent_while_the_run_closes_goes_to_the_next_one() -> None:
+    provider = FakeProvider([answer("One."), answer("Two."), answer("Three.")])
+    agent = create_agent(provider)
+
+    await run_and_send(
+        agent, lambda event: isinstance(event, RunFinished), Steer(text="late")
+    )
+    assert agent.waiting == Waiting(steering=("late",))
+    assert UserMessage(content="late") not in agent.history
+
+    await finish(agent, "next")
+    assert agent.history[-2:] == (UserMessage(content="late"), answer("Three."))

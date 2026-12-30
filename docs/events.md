@@ -69,10 +69,11 @@ ai  --ProviderEvent-->  agent loop  --AgentEvent-->  CodingSession  -->  fronten
 ```
 
 Events go up and commands come down. A frontend calls the methods of `CodingSession`.
-Commands also exist as plain data, for when a server needs them. There are two, in
-`src/harness/agent/commands.py`: `Prompt`, which starts a run, and `Cancel`, which stops
-the one that is going. A cancelled run still finishes everything it started, and ends with
-`RunFinished` with reason `cancelled`.
+Commands also exist as plain data, for when a server needs them. They are in
+`src/harness/agent/commands.py`: `Prompt` starts a run, `Cancel` stops the one that is
+going, and `Steer` and `FollowUp` [add a message to it](#a-message-added-during-a-run). A
+cancelled run still finishes everything it started, and ends with `RunFinished` with reason
+`cancelled`.
 
 A frontend never talks to the `ai` layer. The loop receives each provider event and
 decides what to do with it:
@@ -170,6 +171,12 @@ and before the next `TurnStarted`:
 The loop also asks after the final answer. With a message to add, the run goes on instead
 of ending. It does not ask when no turn can follow: after a cancel, a failure, a reply that
 was cut off, or the last turn the limit allows.
+
+The owner is `Agent`, which keeps two lists. **Steering** messages all go in at the first
+chance. A **follow-up** goes in after a final answer, one at a time, and only when no
+steering waits. It is a new task, so the turn limit starts counting again, but the turn
+numbers go on. What is not taken stays in the lists. No event says what is waiting: it
+would be late, because events only come when the loop moves. Read `waiting` instead.
 
 ## A request that is retried
 

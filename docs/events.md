@@ -128,7 +128,8 @@ RunFinished                          reason=cancelled, turns=1
 The text the user saw is kept, even if it stops halfway through a word, so they can
 refer back to it. Reasoning and tool calls from the unfinished reply are dropped, because
 providers can refuse half of one. If there was no text yet, no `AssistantMessage` is
-added. The last message tells the model why the work stopped.
+added. The last message tells the model why the work stopped. Its `source` is `harness`,
+not `user`, so a frontend can tell it from what the user typed.
 
 A cancel during a retry wait ends the wait, and no new request follows. A cancel after the whole final
 answer has arrived changes nothing, and the run ends as `done`. A cancel when nothing is

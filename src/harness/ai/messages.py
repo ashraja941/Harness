@@ -59,6 +59,9 @@ type AssistantBlock = Annotated[
 class UserMessage(DataModel):
     role: Literal["user"] = "user"
     content: str
+    source: Literal["user", "harness"] = "user"
+    """Who wrote it. The model is not told, so a note from the harness must make that
+    clear in its text."""
 
 
 class AssistantMessage(DataModel):

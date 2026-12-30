@@ -482,16 +482,15 @@ async def test_cancel_stops_a_reply_and_closes_everything(later: bool) -> None:
     )
 
     assert provider.closed
-    note = UserMessage(content=CANCEL_NOTE)
     seen = reply(TextBlock(text="It desc"))
     assert events[-6:-2] == [
         TextFinished(),
         RequestFinished(cancelled=True),
         MessageAdded(message=seen),
-        MessageAdded(message=note),
+        MessageAdded(message=CANCEL_NOTE),
     ]
     assert events[-1] == RunFinished(reason="cancelled", turns=1)
-    assert added(events) == [PROMPT, seen, note]
+    assert added(events) == [PROMPT, seen, CANCEL_NOTE]
 
 
 async def test_cancel_keeps_the_text_but_not_reasoning_or_tool_calls() -> None:
@@ -505,7 +504,7 @@ async def test_cancel_keeps_the_text_but_not_reasoning_or_tool_calls() -> None:
     assert added(events) == [
         PROMPT,
         reply(first, second),
-        UserMessage(content=CANCEL_NOTE),
+        CANCEL_NOTE,
     ]
 
 
@@ -516,7 +515,7 @@ async def test_cancel_before_any_text_adds_only_the_note() -> None:
         FakeProvider([answer]), lambda event: isinstance(event, ReasoningDelta)
     )
 
-    assert added(events) == [PROMPT, UserMessage(content=CANCEL_NOTE)]
+    assert added(events) == [PROMPT, CANCEL_NOTE]
 
 
 async def test_cancel_stops_a_retry_wait() -> None:
@@ -578,7 +577,7 @@ async def test_cancel_stops_the_running_tool_and_answers_every_call() -> None:
             content="Not run: cancelled by the user.",
             is_error=True,
         ),
-        UserMessage(content=CANCEL_NOTE),
+        CANCEL_NOTE,
     ]
     started = [event.call.id for event in events if isinstance(event, ToolStarted)]
     assert started == ["call_1", "call_2"]

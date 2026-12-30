@@ -2,7 +2,7 @@
 
 An event first changes the list of items, which is plain data, and then the screen:
 
-    MessageAdded (your prompt)      a "user" item: your text, in a coloured block
+    MessageAdded (from you)         a "user" item: your text, in a coloured block
     ReasoningStarted ... Finished   a "note" item: one grey line
     TextStarted                     an "answer" item: an empty Markdown widget
     TextDelta                       more text in it, drawn in batches
@@ -80,7 +80,6 @@ class Transcript(VerticalScroll, can_focus=False):
         """The first item with a widget. All the later ones have one too."""
         self._loading = False
 
-        self._waiting_for_prompt = False
         self._thought = ""
         self._tool_name = ""
         # Text that arrived but is not drawn yet, and the timer that will draw it.
@@ -93,16 +92,12 @@ class Transcript(VerticalScroll, can_focus=False):
         """Draw one event. Events that add nothing to look at are ignored."""
         match event:
             case RunStarted():
-                self._waiting_for_prompt = True
                 if self.is_anchored:
                     self.anchor()  # Back to the bottom, wherever the user was.
                 await self._remove_old_widgets()
-            case MessageAdded(message=UserMessage() as message):
-                # Only the first one is the prompt. A cancelled run ends with a note
-                # to the model, which RunFinished already says in our own words.
-                if self._waiting_for_prompt:
-                    await self.add(Item("user", remove_controls(message.content)))
-                    self._waiting_for_prompt = False
+            case MessageAdded(message=UserMessage(source="user") as message):
+                # Notes from the harness are for the model. RunFinished tells the user.
+                await self.add(Item("user", remove_controls(message.content)))
 
             case ReasoningStarted():
                 self._thought = ""

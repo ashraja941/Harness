@@ -14,6 +14,7 @@ from textual.pilot import Pilot
 from textual.widgets import Markdown, Static
 
 import harness.frontends.terminal
+from harness.agent.events import MessageAdded, RunStarted
 from harness.ai.errors import ErrorInfo
 from harness.ai.events import ProviderEvent, ResponseFailed, ResponseOutcome
 from harness.ai.messages import (
@@ -159,6 +160,21 @@ async def test_you_can_type_and_send_while_the_agent_works() -> None:
         assert prompts_sent(provider) == ["first", "second"]
         assert app.query_one(PromptBox).text == "draft"
         assert not app.query_one("#waiting").display
+
+
+async def test_every_message_from_the_user_is_shown_but_no_notes() -> None:
+    app = create_app(FakeProvider([]))
+    async with app.run_test():
+        transcript = app.query_one(Transcript)
+        await transcript.show(RunStarted())
+        for message in (
+            UserMessage(content="first"),
+            UserMessage(content="also this"),
+            UserMessage(content="[A note]", source="harness"),
+        ):
+            await transcript.show(MessageAdded(message=message))
+
+        assert shown(app) == ["first", "also this"]
 
 
 async def test_escape_stops_the_run_and_returns_waiting_messages() -> None:

@@ -58,7 +58,7 @@ logger = logging.getLogger(__name__)
 type Sleep = Callable[[float], Awaitable[None]]
 """Waits a number of seconds. Tests pass one that returns at once."""
 
-CANCEL_NOTE = "[The user stopped this run.]"
+CANCEL_NOTE = UserMessage(content="[The user stopped this run.]", source="harness")
 """Ends a cancelled run in the history, so the model knows why the work stopped."""
 
 
@@ -166,7 +166,7 @@ async def _take_turn(
                     provider=provider.name, model=request.model, content=blocks
                 )
             )
-        yield MessageAdded(message=UserMessage(content=CANCEL_NOTE))
+        yield MessageAdded(message=CANCEL_NOTE)
         yield RunFinished(reason="cancelled", turns=turn)
         return
 
@@ -211,7 +211,7 @@ async def _take_turn(
 
     # 5. Stop here if the user cancelled while the tools ran.
     if cancel.is_set():
-        yield MessageAdded(message=UserMessage(content=CANCEL_NOTE))
+        yield MessageAdded(message=CANCEL_NOTE)
         yield RunFinished(reason="cancelled", turns=turn)
 
 

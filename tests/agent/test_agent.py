@@ -137,7 +137,7 @@ async def test_a_cancelled_run_is_remembered_and_the_next_one_works() -> None:
     assert events[-1] == RunFinished(reason="cancelled", turns=1)
     assert agent.history == (
         UserMessage(content="first"),
-        UserMessage(content=CANCEL_NOTE),
+        CANCEL_NOTE,
         UserMessage(content="second"),
         answer("Back."),
     )

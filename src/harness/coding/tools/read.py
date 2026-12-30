@@ -18,6 +18,9 @@ MAX_BYTES = 50 * 1024
 # How much to show of a line that is longer than MAX_BYTES.
 LONG_LINE_CHARACTERS = 2000
 
+# UTF-16 has to be converted as a whole, so it must fit in memory.
+MAX_UTF16_BYTES = 10 * 1024 * 1024
+
 
 class ReadOptions(DataModel):
     """What the user can choose about `read`."""
@@ -75,14 +78,37 @@ def _read_text(folder: Path, arguments: ReadArguments, options: ReadOptions) -> 
         if not path.is_file():
             raise ToolError(f"{requested} does not exist.")
         with path.open("rb") as file:
-            if kind := recognize(file.read(LONGEST_START)):
+            start = file.read(LONGEST_START)
+            if kind := recognize(start):
                 raise ToolError(f"{requested} is {kind}")
             file.seek(0)
+            if start.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+                return _read_part(_utf16_to_utf8(file, requested), arguments, options)
             return _read_part(file, arguments, options)
     except UnicodeDecodeError as error:
         raise ToolError(f"{requested} is not a text file.") from error
     except OSError as error:
         raise ToolError(f"Could not read {requested}: {error.strerror}.") from error
+
+
+def _utf16_to_utf8(file: BinaryIO, name: str) -> BinaryIO:
+    """Convert a file that starts with the UTF-16 marker, as PowerShell 5 writes them.
+
+    Not line by line: the byte of a line break also occurs inside other characters.
+    """
+    content = file.read(MAX_UTF16_BYTES + 1)
+    if len(content) > MAX_UTF16_BYTES:
+        raise ToolError(
+            f"{name} is UTF-16 text, and too large to convert. The limit is "
+            f"{MAX_UTF16_BYTES // 1024 // 1024} MB."
+        )
+    try:
+        return io.BytesIO(content.decode("utf-16").encode())
+    except UnicodeDecodeError as error:
+        raise ToolError(
+            f"{name} starts as UTF-16 text, but is damaged at byte {error.start}: "
+            f"{error.reason}."
+        ) from error
 
 
 def _read_part(file: BinaryIO, arguments: ReadArguments, options: ReadOptions) -> str:

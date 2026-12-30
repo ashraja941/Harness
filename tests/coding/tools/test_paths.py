@@ -25,6 +25,17 @@ def test_files_with_similar_names_are_allowed(tmp_path: Path, name: str) -> None
     assert find_allowed_path(tmp_path, name) == tmp_path / name
 
 
+def test_nothing_inside_git_is_allowed(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").touch()  # Can hold a token, in the address.
+    (tmp_path / ".gitignore").touch()
+
+    assert find_allowed_path(tmp_path, ".gitignore") == tmp_path / ".gitignore"
+    for path in (".git", ".git/config", "src/../.git/config", "other/.GIT/config"):
+        with pytest.raises(ToolError, match=r"inside \.git"):
+            find_allowed_path(tmp_path, path)
+
+
 def test_strange_paths_are_refused_and_are_not_a_crash(tmp_path: Path) -> None:
     with pytest.raises(ToolError, match="not a usable path"):
         find_allowed_path(tmp_path, "zero\0byte")
@@ -46,14 +57,11 @@ def test_links_to_themselves_and_pipes_are_refused(tmp_path: Path) -> None:
 
 def test_only_existing_paths_outside_git_can_be_searched(tmp_path: Path) -> None:
     (tmp_path / ".git").mkdir()
-    (tmp_path / ".git" / "config").touch()
     (tmp_path / ".github").mkdir()
-    (tmp_path / "other" / ".GIT").mkdir(parents=True)
 
     assert find_searchable_path(tmp_path, ".github") == tmp_path / ".github"
-    for path in (".git", ".git/config", "other/.GIT"):
-        with pytest.raises(ToolError, match=r"inside \.git"):
-            find_searchable_path(tmp_path, path)
+    with pytest.raises(ToolError, match=r"inside \.git"):
+        find_searchable_path(tmp_path, ".git")
     with pytest.raises(ToolError, match="does not exist"):
         find_searchable_path(tmp_path, "missing")
 

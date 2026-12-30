@@ -23,19 +23,20 @@ def find_allowed_path(folder: Path, requested: str) -> Path:
         raise ToolError(f"{requested!r} is not a usable path.") from error
     if not path.is_relative_to(folder):
         raise ToolError(f"{requested} is outside the project folder.")
+    # Its config can hold a token, in the address that the project was cloned from.
+    if ".git" in (part.lower() for part in path.relative_to(folder).parts):
+        raise ToolError(f"{requested} is inside .git, which may contain secrets.")
     if _may_hold_secrets(path):
         raise ToolError(f"{requested} may contain secrets, so it cannot be read.")
     return path
 
 
 def find_searchable_path(folder: Path, requested: str) -> Path:
-    """The same, for tools that search: a file or folder that is not inside `.git`.
+    """The same, for tools that search: only a file or folder that exists.
 
     Nothing else, because ripgrep would wait forever for a pipe to say something.
     """
     path = find_allowed_path(folder, requested)
-    if ".git" in (part.lower() for part in path.relative_to(folder).parts):
-        raise ToolError(f"{requested} is inside .git, which cannot be searched.")
     # Unlike the methods of Path, these return False for a name that is too long.
     if not (os.path.isfile(path) or os.path.isdir(path)):
         raise ToolError(f"{requested} does not exist.")

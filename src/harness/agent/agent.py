@@ -1,15 +1,15 @@
 """The agent: remembers the conversation and starts runs."""
 
-import asyncio
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
 
-from harness.agent.commands import Cancel
+from harness.agent.cancel import StopSignal
+from harness.agent.commands import Cancel, FollowUp, Interrupt, Steer, Waiting
 from harness.agent.events import AgentEvent, MessageAdded
-from harness.agent.loop import run_loop
+from harness.agent.loop import Additions, run_loop
 from harness.agent.retry import DEFAULT_RETRY, RetryPolicy
 from harness.agent.tools import Tool
-from harness.ai.messages import Message
+from harness.ai.messages import Message, UserMessage
 from harness.ai.provider import Effort, Provider
 
 
@@ -48,7 +48,9 @@ class Agent:
         self._max_output_tokens = max_output_tokens
         self._retry = retry
         self._running = False
-        self._cancel = asyncio.Event()
+        self._stop = StopSignal()
+        self._steering: list[str] = []
+        self._follow_ups: list[str] = []
 
     @property
     def history(self) -> tuple[Message, ...]:
@@ -67,8 +69,21 @@ class Agent:
         # Not in `_work`, which only begins when the first event is read. `cancel` has
         # to work before that.
         self._running = True
-        self._cancel = asyncio.Event()  # A new flag, so an old cancel cannot stop it.
+        self._stop = StopSignal()  # A new one, so an old cancel cannot stop it.
         return self._work(prompt)
+
+    def run_waiting(self) -> AsyncGenerator[AgentEvent, None] | None:
+        """Start a run with the oldest waiting message, or return None if there is none.
+
+        Call it after a run, for a message that came too late for it. Steering goes
+        before follow-ups, and the other messages keep waiting for their turn.
+        """
+        messages = self._steering or self._follow_ups
+        if not messages:
+            return None
+        events = self.run(messages[0])  # Before removing it, because this can raise.
+        messages.pop(0)
+        return events
 
     async def _work(self, prompt: str) -> AsyncGenerator[AgentEvent, None]:
         try:
@@ -83,7 +98,8 @@ class Agent:
                 effort=self._effort,
                 max_output_tokens=self._max_output_tokens,
                 retry=self._retry,
-                cancel=self._cancel,
+                stop=self._stop,
+                between_turns=self._take_next,
             )
             async with aclosing(events):
                 async for event in events:
@@ -101,11 +117,69 @@ class Agent:
         it started, and ends with the reason `cancelled`.
         """
         if self._running:
-            self._cancel.set()
+            self._stop.cancel()
 
-    def send(self, command: Cancel) -> None:
+    def interrupt(self) -> None:
+        """Stop the current reply or tool, and go on with the steering messages now.
+
+        Like `cancel`, but the run does not end. It does nothing without steering that
+        waits, or without a run. What a stopped tool already did is not undone.
+        """
+        if self._running and self._steering:
+            self._stop.interrupt()
+
+    def steer(self, text: str) -> None:
+        """Add a message before the next request, without interrupting anything.
+
+        It waits until the model has replied and its tools are done. If the run ends
+        first, or none is going, it stays in `waiting` and the next run takes it.
+        """
+        self._steering.append(text)
+
+    def follow_up(self, text: str) -> None:
+        """Go on with this message when the agent would otherwise stop.
+
+        It counts as a new task, with `max_turns` turns of its own. If the run fails or
+        is cancelled, it stays in `waiting` and the next run takes it.
+        """
+        self._follow_ups.append(text)
+
+    @property
+    def waiting(self) -> Waiting:
+        """The messages that no run has taken yet."""
+        return Waiting(
+            steering=tuple(self._steering), follow_ups=tuple(self._follow_ups)
+        )
+
+    def take_waiting(self) -> Waiting:
+        """Take back every waiting message, so that no run will use it."""
+        waiting = self.waiting
+        self._steering.clear()
+        self._follow_ups.clear()
+        return waiting
+
+    def _take_next(self, ending: bool) -> Additions:
+        """What the loop adds between two turns: all steering, or else one follow-up."""
+        if self._steering:
+            messages = [UserMessage(content=text) for text in self._steering]
+            self._steering.clear()
+            return Additions(messages)
+        if ending and self._follow_ups:
+            message = UserMessage(content=self._follow_ups.pop(0))
+            return Additions([message], restart_turn_count=True)
+        return Additions()
+
+    def send(self, command: Cancel | Steer | FollowUp | Interrupt) -> None:
         """Carry out a command that arrived as data.
 
         Prompt is not accepted here, because `run` has to hand back its events.
         """
-        self.cancel()
+        match command:
+            case Cancel():
+                self.cancel()
+            case Steer():
+                self.steer(command.text)
+            case FollowUp():
+                self.follow_up(command.text)
+            case Interrupt():
+                self.interrupt()

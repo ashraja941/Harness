@@ -4,11 +4,13 @@ Textual redraws the screen and calls the methods here when a key is pressed. The
 works in a Textual worker, which is an asyncio task beside the one that handles keys.
 That is why you can type while the agent works:
 
-    keys    -> PromptBox -> on_prompt_box_submitted -> _start, or the waiting list
+    keys    -> PromptBox -> on_prompt_box_submitted -> _start, or if a run is going,
+                                                       session.steer or follow_up
     _start  -> session.run(prompt) -> its events, given to a worker
     worker  -> _work -> each event -> Transcript.show
 
-The CodingSession keeps the conversation, and the app only draws its events.
+The CodingSession keeps the conversation and the messages that wait for their turn. The
+app only draws them.
 
 To stay quick, nothing here may take long: while one method works, no key is handled.
 Slow work belongs in a worker that waits with `await`, or in a thread.
@@ -26,7 +28,7 @@ from textual.binding import Binding, BindingType
 from textual.message import Message
 from textual.widgets import Footer, Static, TextArea
 
-from harness.agent.events import AgentEvent, RunFinished
+from harness.agent.events import AgentEvent, MessageAdded, RunFinished
 from harness.coding.session import CodingSession
 from harness.coding.settings import SettingsError
 from harness.frontends.settings_page import SettingsPage
@@ -39,26 +41,31 @@ LEAVE_SECONDS = 2.0
 
 
 class PromptBox(TextArea):
-    """A text box where Enter sends, and Ctrl+J starts a new line."""
+    """A text box. Enter sends, Tab sends for later, and Ctrl+J starts a new line."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("tab", "submit(True)", "Send for later"),
         Binding("pageup", "app.scroll_transcript(-1)", "Scroll up", show=False),
         Binding("pagedown", "app.scroll_transcript(1)", "Scroll down", show=False),
     ]
 
     class Submitted(Message):
-        """The user pressed Enter."""
+        """The user pressed Enter, or Tab for a follow-up."""
 
-        def __init__(self, text: str) -> None:
+        def __init__(self, text: str, follow_up: bool) -> None:
             super().__init__()
             self.text = text
+            self.follow_up = follow_up
+
+    def action_submit(self, follow_up: bool) -> None:
+        # Clear at once: whatever is typed next belongs to the next message.
+        text = self.text
+        self.clear()
+        self.post_message(self.Submitted(text, follow_up))
 
     def on_key(self, event: events.Key) -> None:
         if event.key == "enter":
-            # Clear at once: whatever is typed next belongs to the next message.
-            text = self.text
-            self.clear()
-            self.post_message(self.Submitted(text))
+            self.action_submit(follow_up=False)
         elif event.key in ("ctrl+j", "shift+enter"):
             self.insert("\n")
         else:
@@ -110,8 +117,6 @@ class TerminalApp(App[None]):
         self._leaving = False
         self._leave_until = 0.0
         """Until this time, Ctrl+C leaves."""
-        self._waiting: list[str] = []
-        """Messages sent while the agent was busy, oldest first."""
 
     # What is on the screen, from top to bottom.
 
@@ -134,6 +139,8 @@ class TerminalApp(App[None]):
     async def on_prompt_box_submitted(self, message: PromptBox.Submitted) -> None:
         text = message.text.strip()
         if not text:
+            if not message.follow_up:
+                self._session.interrupt()  # Sends what is waiting now.
             return
         if text == "/exit":
             await self.action_quit()
@@ -144,7 +151,10 @@ class TerminalApp(App[None]):
             self._set_box_text(text + self._box.text)
             self.notify(f"There is no command {text}", severity="warning", markup=False)
         elif self._busy:
-            self._waiting.append(text)
+            if message.follow_up:
+                self._session.follow_up(text)
+            else:
+                self._session.steer(text)
             self._show_waiting()
         else:
             self._start(text)
@@ -204,7 +214,7 @@ class TerminalApp(App[None]):
         self.run_worker(self._work(self._session.run(prompt)))
 
     async def _work(self, run: AsyncIterator[AgentEvent]) -> None:
-        """Show a run, and then run each message that was sent in the meantime."""
+        """Show a run, and then a run for each message that came too late for it."""
         next_run: AsyncIterator[AgentEvent] | None = run
         while next_run is not None:
             answered = await self._show_run(next_run)
@@ -212,21 +222,23 @@ class TerminalApp(App[None]):
             if self._leaving:
                 self.exit()
                 return
-            if not answered or self._stopping:
+            if answered and not self._stopping:
+                next_run = self._session.run_waiting()
+            else:
                 self._return_waiting()
-            elif self._waiting:
-                next_run = self._session.run(self._waiting.pop(0))
             self._show_waiting()
         self._busy = False
         self._status.update(READY)
 
     async def _show_run(self, run: AsyncIterator[AgentEvent]) -> bool:
-        """Show everything that happens after one prompt. True if it was answered."""
+        """Show a run until the agent stops. True if it ended with an answer."""
         answered = False
         async for event in run:
             if not self._stopping and (activity := describe_activity(event)):
                 self._status.update(activity)
             await self._transcript.show(event)
+            if isinstance(event, MessageAdded):
+                self._show_waiting()  # It may be one that was waiting.
             if isinstance(event, RunFinished):
                 answered = event.reason == "done"
         return answered
@@ -234,16 +246,19 @@ class TerminalApp(App[None]):
     def _return_waiting(self) -> None:
         """Put waiting messages back in the box. They were written for a run that did
         not go as planned, so the user decides whether to still send them."""
-        if self._waiting:
+        waiting = self._session.take_waiting()
+        texts = [*waiting.steering, *waiting.follow_ups]
+        if texts:
             draft = [self._box.text] if self._box.text.strip() else []
-            self._set_box_text("\n\n".join([*self._waiting, *draft]))
-            self._waiting.clear()
+            self._set_box_text("\n\n".join([*texts, *draft]))
 
     def _set_box_text(self, text: str) -> None:
         self._box.text = text
         self._box.move_cursor(self._box.document.end)
 
     def _show_waiting(self) -> None:
-        lines = [one_line(f"Waiting: {text}") for text in self._waiting]
+        waiting = self._session.waiting
+        lines = [one_line(f"Waiting: {text}") for text in waiting.steering]
+        lines += [one_line(f"For later: {text}") for text in waiting.follow_ups]
         self._waiting_list.update("\n".join(lines))
         self._waiting_list.display = bool(lines)

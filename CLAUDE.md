@@ -75,7 +75,8 @@ Prefer a ruff rule or a short test over a new tool. Prove that it catches the mi
 - Events, commands and messages are Pydantic models that survive a JSON round trip.
 - Every `...Started` event has a `...Finished` event, and it is always sent, even after
   a failure or a cancel. Single moments, such as deltas and `MessageAdded`, need no pair.
-- A **run** is everything after one prompt. A **turn** is one model reply plus its tools.
+- A **run** is everything from one prompt until the agent stops, including messages added
+  on the way. A **turn** is one model reply plus its tools.
   A **request** is only the model responding. `docs/events.md` shows the order; update it
   whenever the events change.
 - Only provider adapters, in `ai/providers/`, know a provider's wire format.

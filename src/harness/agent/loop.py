@@ -9,8 +9,9 @@ import logging
 import random
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import aclosing
+from dataclasses import dataclass
 
-from harness.agent.cancel import until_cancelled, wait_unless_cancelled
+from harness.agent.cancel import StopSignal, until_cancelled, wait_unless_cancelled
 from harness.agent.events import (
     AgentEvent,
     MessageAdded,
@@ -58,8 +59,31 @@ logger = logging.getLogger(__name__)
 type Sleep = Callable[[float], Awaitable[None]]
 """Waits a number of seconds. Tests pass one that returns at once."""
 
-CANCEL_NOTE = "[The user stopped this run.]"
+CANCEL_NOTE = UserMessage(content="[The user stopped this run.]", source="harness")
 """Ends a cancelled run in the history, so the model knows why the work stopped."""
+
+INTERRUPT_NOTE = UserMessage(
+    content="[The user interrupted this to send a message.]", source="harness"
+)
+"""Comes after a turn that was interrupted, for the same reason."""
+
+
+@dataclass(frozen=True)
+class Additions:
+    """What to add to the conversation between two turns."""
+
+    messages: Sequence[UserMessage] = ()
+    restart_turn_count: bool = False
+    """True for a new task, which gets `max_turns` turns of its own."""
+
+
+type BetweenTurns = Callable[[bool], Additions]
+"""Asked after a turn what to add before the next one. The argument is True if the model
+has given its final answer, so the run ends unless there is a message to add."""
+
+
+def add_nothing(ending: bool) -> Additions:
+    return Additions()
 
 
 async def run_loop(
@@ -75,18 +99,23 @@ async def run_loop(
     max_output_tokens: int | None = None,
     retry: RetryPolicy = DEFAULT_RETRY,
     sleep: Sleep = asyncio.sleep,
-    cancel: asyncio.Event | None = None,
+    stop: StopSignal | None = None,
+    between_turns: BetweenTurns = add_nothing,
 ) -> AsyncGenerator[AgentEvent, None]:
-    """Do one run: everything that happens after one prompt.
+    """Do one run: everything from one prompt until the agent stops.
 
     `history` is not changed. Each new message is reported with MessageAdded, and the
-    caller adds it to the history it owns. Setting `cancel` stops the run early.
+    caller adds it to the history it owns. `stop` can cancel the run, or interrupt only
+    the turn: the run then goes on with the next one.
+
+    `between_turns` is only asked when another turn can follow: not after a cancel, a
+    failure, a reply that was cut off, or the last turn that `max_turns` allows.
     """
     if max_turns < 1:
         raise ValueError("max_turns must be at least 1")
 
-    if cancel is None:
-        cancel = asyncio.Event()
+    if stop is None:
+        stop = StopSignal()
     tools_by_name = {tool.spec.name: tool for tool in tools}
     messages = list(history)
 
@@ -95,7 +124,11 @@ async def run_loop(
     messages.append(user_message)
     yield MessageAdded(message=user_message)
 
-    for turn in range(1, max_turns + 1):
+    turn = 0
+    turns_left = max_turns
+    while True:
+        turn += 1
+        turns_left -= 1
         yield TurnStarted(number=turn)
         request = ModelRequest(
             model=model,
@@ -105,25 +138,47 @@ async def run_loop(
             effort=effort,
             max_output_tokens=max_output_tokens,
         )
-        stop: RunFinished | None = None
-        events = _take_turn(
-            turn, provider, request, tools_by_name, retry, sleep, cancel
-        )
+        ending: RunFinished | None = None
+        events = _take_turn(turn, provider, request, tools_by_name, retry, sleep, stop)
         async with aclosing(events):
             async for event in events:
                 if isinstance(event, RunFinished):
-                    stop = event
+                    ending = event
                     continue
                 if isinstance(event, MessageAdded):
                     messages.append(event.message)
                 yield event
         # The only place a turn ends, so every way out of one closes it.
         yield TurnFinished(number=turn)
-        if stop is not None:
-            yield stop
+
+        if ending is not None and ending.reason == "cancelled":
+            note = CANCEL_NOTE
+            if not stop.cancelled:  # Only interrupted, so the run goes on.
+                note = INTERRUPT_NOTE
+                ending = None
+            messages.append(note)
+            yield MessageAdded(message=note)
+        if ending is not None and ending.reason != "done":
+            yield ending
+            return
+        if turns_left == 0:
+            yield ending or RunFinished(reason="turn_limit", turns=turn)
             return
 
-    yield RunFinished(reason="turn_limit", turns=max_turns)
+        # Between two turns every tool call has its result, so messages can be added.
+        additions = Additions()
+        if not stop.cancelled:
+            additions = between_turns(ending is not None)
+            stop.clear_interrupt()  # What it was for has been taken now.
+        for message in additions.messages:
+            messages.append(message)
+            yield MessageAdded(message=message)
+        if additions.restart_turn_count:
+            turns_left = max_turns
+
+        if ending is not None and not additions.messages:
+            yield ending
+            return
 
 
 async def _take_turn(
@@ -133,18 +188,19 @@ async def _take_turn(
     tools: Mapping[str, Tool],
     retry: RetryPolicy,
     sleep: Sleep,
-    cancel: asyncio.Event,
+    stop: StopSignal,
 ) -> AsyncGenerator[AgentEvent, None]:
     """Do one turn: ask the model, then run the tools it asked for.
 
     If the run should stop after this turn, the last event is the RunFinished to send.
-    It is held back by the caller until the turn has been closed.
+    It is held back by the caller until the turn has been closed. An interrupted turn
+    also ends as `cancelled`, and the caller finds out that the run can go on.
     """
     # 1. Ask the model what to do, passing its events on as they arrive. A failed
     #    request may be sent again in here, so a failure is the last one.
     response: ResponseOutcome | None = None
     seen_texts: list[str] = []  # One for each block of text, in case of a cancel.
-    events = _ask_model(provider, request, retry, sleep, cancel)
+    events = _ask_model(provider, request, retry, sleep, stop.flag)
     async with aclosing(events):
         async for event in events:
             if isinstance(event, ResponseOutcome):
@@ -156,7 +212,7 @@ async def _take_turn(
                 seen_texts[-1] += event.text
             yield event
 
-    # No response means the user cancelled. Keep the text they saw, so they can refer
+    # No response means the user stopped it. Keep the text they saw, so they can refer
     # to it. Reasoning and tool calls are dropped: half of one cannot be sent back.
     if response is None:
         blocks = tuple(TextBlock(text=text) for text in seen_texts if text)
@@ -166,7 +222,6 @@ async def _take_turn(
                     provider=provider.name, model=request.model, content=blocks
                 )
             )
-        yield MessageAdded(message=UserMessage(content=CANCEL_NOTE))
         yield RunFinished(reason="cancelled", turns=turn)
         return
 
@@ -194,24 +249,28 @@ async def _take_turn(
 
     # 4. Run the tools, one at a time. The next turn sends their results. After a
     #    cancel no tool starts, but every call still gets a result, as above.
+    all_done = True
     for call in reply.tool_calls:
-        if cancel.is_set():
+        if stop.flag.is_set():
+            all_done = False
             yield MessageAdded(
                 message=_error_result(call, "Not run: cancelled by the user.")
             )
             continue
         yield ToolStarted(call=call)
         result = None
-        if not cancel.is_set():  # The frontend may cancel while it shows ToolStarted.
-            result = await _run_tool(call, tools, cancel)
+        # Again, because the frontend may cancel while it shows ToolStarted.
+        if not stop.flag.is_set():
+            result = await _run_tool(call, tools, stop.flag)
         if result is None:
+            all_done = False
             result = _error_result(call, "Cancelled by the user.")
         yield ToolFinished(result=result)
         yield MessageAdded(message=result)
 
-    # 5. Stop here if the user cancelled while the tools ran.
-    if cancel.is_set():
-        yield MessageAdded(message=UserMessage(content=CANCEL_NOTE))
+    # 5. Stop here if the user cancelled while the tools ran. An interrupt that came
+    #    after the last tool was done has stopped nothing, so the turn ends normally.
+    if stop.cancelled or not all_done:
         yield RunFinished(reason="cancelled", turns=turn)
 
 

@@ -7,12 +7,13 @@ streaming ones come from `src/harness/ai/events.py`.
 
 | Level | Means | Events |
 |---|---|---|
-| **Run** | Everything after one prompt | `RunStarted` / `RunFinished` |
+| **Run** | Everything from one prompt until the agent stops | `RunStarted` / `RunFinished` |
 | **Turn** | One model reply, plus the tools it asked for | `TurnStarted` / `TurnFinished` |
 | **Request** | Only the part where the model is responding | `RequestStarted` / `RequestFinished` |
 
-A run takes as many turns as the model needs. The first turn in which it asks for no
-tools is the last one, and the text in that turn is the final answer.
+A run takes as many turns as the model needs. A turn in which it asks for no tools is the
+last one, and the text in that turn is the final answer, unless
+[a message is added](#a-message-added-during-a-run) after it.
 
 A turn usually has one request. When a request fails in a way that could work next
 time, the loop sends it again in the same turn, with `RetryWaiting` in between. See
@@ -64,14 +65,16 @@ that the model is thinking.
 
 ```text
 ai  --ProviderEvent-->  agent loop  --AgentEvent-->  CodingSession  -->  frontend
-                        agent       <--run, cancel--  CodingSession  <--  frontend
+                        agent       <--run, steer,--  CodingSession  <--  frontend
+                                       cancel, ...
 ```
 
 Events go up and commands come down. A frontend calls the methods of `CodingSession`.
-Commands also exist as plain data, for when a server needs them. There are two, in
-`src/harness/agent/commands.py`: `Prompt`, which starts a run, and `Cancel`, which stops
-the one that is going. A cancelled run still finishes everything it started, and ends with
-`RunFinished` with reason `cancelled`.
+Commands also exist as plain data, for when a server needs them. They are in
+`src/harness/agent/commands.py`: `Prompt` starts a run, `Cancel` stops the one that is
+going, and `Steer`, `FollowUp` and `Interrupt` are for
+[messages during a run](#a-message-added-during-a-run). A cancelled run still finishes
+everything it started, and ends with `RunFinished` with reason `cancelled`.
 
 A frontend never talks to the `ai` layer. The loop receives each provider event and
 decides what to do with it:
@@ -120,15 +123,16 @@ RunStarted
 │  │  ├─ TextFinished
 │  ├─ RequestFinished                cancelled
 │  ├─ MessageAdded                   AssistantMessage: the text so far
-│  ├─ MessageAdded                   UserMessage: [The user stopped this run.]
 ├─ TurnFinished                      number=1
+├─ MessageAdded                      UserMessage: [The user stopped this run.]
 RunFinished                          reason=cancelled, turns=1
 ```
 
 The text the user saw is kept, even if it stops halfway through a word, so they can
 refer back to it. Reasoning and tool calls from the unfinished reply are dropped, because
 providers can refuse half of one. If there was no text yet, no `AssistantMessage` is
-added. The last message tells the model why the work stopped.
+added. The last message tells the model why the work stopped. Its `source` is `harness`,
+not `user`, so a frontend can tell it from what the user typed.
 
 A cancel during a retry wait ends the wait, and no new request follows. A cancel after the whole final
 answer has arrived changes nothing, and the run ends as `done`. A cancel when nothing is
@@ -146,12 +150,55 @@ reject a history where a call has no result, so every call still gets one:
 │  ├─ ToolFinished                   call_2, "Cancelled by the user."
 │  ├─ MessageAdded                   ToolResultMessage: the same
 │  ├─ MessageAdded                   call_3, "Not run: cancelled by the user."
-│  ├─ MessageAdded                   UserMessage: [The user stopped this run.]
+├─ TurnFinished
+├─ MessageAdded                      UserMessage: [The user stopped this run.]
 ```
 
 We stop waiting for a tool, but only the tool can stop its own work. `read` uses a
 thread, which cannot be stopped, so it finishes unseen. `find` and `search` stop the
 program they started.
+
+## A message added during a run
+
+Between two turns, the loop asks its owner if there is something to add. Every tool call
+has its result by then, so providers accept a new message. It comes after `TurnFinished`
+and before the next `TurnStarted`:
+
+```text
+├─ TurnFinished                      number=1
+├─ MessageAdded                      UserMessage: "Check the tests too"
+├─ TurnStarted                       number=2
+```
+
+The loop also asks after the final answer. With a message to add, the run goes on instead
+of ending. It does not ask when no turn can follow: after a cancel, a failure, a reply that
+was cut off, or the last turn the limit allows.
+
+The owner is `Agent`, which keeps two lists. **Steering** messages all go in at the first
+chance. A **follow-up** goes in after a final answer, one at a time, and only when no
+steering waits. It is a new task, so the turn limit starts counting again, but the turn
+numbers go on. What is not taken, such as a message that arrives while the run is closing,
+stays in the lists. `run_waiting` starts a run with it, and `take_waiting` takes it back.
+No event says what is waiting: it would be late, because events only come when the loop
+moves. Read `waiting` instead.
+
+### Sending it now
+
+`interrupt` stops the reply, tool or retry wait that is going, so that the steering messages
+go in at once. The turn closes as it does after a cancel, but the run goes on:
+
+```text
+│  ├─ ToolFinished                   call_1, "Cancelled by the user."
+│  ├─ MessageAdded                   ToolResultMessage: the same
+├─ TurnFinished                      number=1
+├─ MessageAdded                      UserMessage: [The user interrupted this to send a message.]
+├─ MessageAdded                      UserMessage: "Use the other file"
+├─ TurnStarted                       number=2
+```
+
+If the reply and its tools were just done, nothing was stopped and there is no note. A cancel
+always wins, also when it comes after the interrupt. After the last turn the limit allows,
+the run ends as `turn_limit`.
 
 ## A request that is retried
 

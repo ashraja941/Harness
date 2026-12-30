@@ -14,6 +14,13 @@ from textual.pilot import Pilot
 from textual.widgets import Markdown, Static
 
 import harness.frontends.terminal
+from harness.agent.events import (
+    AgentEvent,
+    MessageAdded,
+    RunFinished,
+    RunStarted,
+    TurnFinished,
+)
 from harness.ai.errors import ErrorInfo
 from harness.ai.events import ProviderEvent, ResponseFailed, ResponseOutcome
 from harness.ai.messages import (
@@ -159,6 +166,144 @@ async def test_you_can_type_and_send_while_the_agent_works() -> None:
         assert prompts_sent(provider) == ["first", "second"]
         assert app.query_one(PromptBox).text == "draft"
         assert not app.query_one("#waiting").display
+
+
+def waiting(app: TerminalApp) -> list[str]:
+    widget = app.query_one("#waiting", Static)
+    return str(widget.content).splitlines() if widget.display else []
+
+
+def on_first(
+    monkeypatch: pytest.MonkeyPatch, kind: type, action: Callable[[], None]
+) -> None:
+    """Do something just before the first event of this kind is drawn."""
+    show = Transcript.show
+    done = False
+
+    async def act_and_show(transcript: Transcript, event: AgentEvent) -> None:
+        nonlocal done
+        if isinstance(event, kind) and not done:
+            done = True
+            action()
+        await show(transcript, event)
+
+    monkeypatch.setattr(Transcript, "show", act_and_show)
+
+
+async def test_enter_steers_and_tab_sends_a_follow_up() -> None:
+    provider = PausingProvider(reply("One and more"), reply("Two"), reply("Three"))
+    session = CodingSession(Path("unused"), settings=Settings(), provider=provider)
+    app = TerminalApp(session, Path("unused.json"))
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "One" in shown(app))
+        await press(pilot, "x", "tab")
+        await press(pilot, "tab")  # Nothing to send, and the box keeps the focus.
+        await ask(pilot, "second")
+        assert waiting(app) == ["Waiting: second", "For later: x"]
+        assert app.focused is app.query_one(PromptBox)
+
+        provider.gate.set()
+        await wait_until(pilot, lambda: status(app) == "Ready")
+
+        assert shown(app) == ["first", "One and more", "second", "Two", "x", "Three"]
+        assert waiting(app) == []
+    runs = [r for r in session.trace.records if isinstance(r.event, RunStarted)]
+    assert len(runs) == 1
+
+
+async def test_enter_on_the_empty_box_sends_what_waits_now() -> None:
+    provider = PausingProvider(reply("One and more"), reply("Two"))
+    app = create_app(provider)
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "One" in shown(app))
+        await ask(pilot, "second")
+        await press(pilot, "tab")  # Not this one.
+        await pilot.pause()
+        assert waiting(app) == ["Waiting: second"]
+
+        await press(pilot, "enter")
+        await wait_until(pilot, lambda: len(provider.requests) == 2)
+        provider.gate.set()
+        await wait_until(pilot, lambda: status(app) == "Ready")
+
+        assert shown(app) == ["first", "One", "second", "Two"]
+        assert waiting(app) == []
+
+
+async def test_tab_works_like_enter_when_the_agent_is_idle() -> None:
+    app = create_app(FakeProvider([reply("One")]))
+    async with app.run_test() as pilot:
+        await press(pilot, "h", "i", "tab")
+        await wait_until(pilot, lambda: shown(app) == ["hi", "One"])
+        app.query_one(PromptBox).insert("/typo")
+        await press(pilot, "tab")
+        await wait_until(pilot, lambda: app.query_one(PromptBox).text == "/typo")
+
+
+async def test_a_message_that_comes_too_late_gets_a_run_of_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = FakeProvider([reply("One"), reply("Two")])
+    session = CodingSession(Path("unused"), settings=Settings(), provider=provider)
+    app = TerminalApp(session, Path("unused.json"))
+    on_first(monkeypatch, RunFinished, lambda: session.steer("late"))
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "Two" in shown(app))
+
+        assert shown(app) == ["first", "One", "late", "Two"]
+
+
+async def test_stopping_right_after_the_answer_still_returns_what_waits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = FakeProvider([reply("One"), reply("Two")])
+    session = CodingSession(Path("unused"), settings=Settings(), provider=provider)
+    app = TerminalApp(session, Path("unused.json"))
+
+    def send_and_stop() -> None:
+        session.follow_up("later")
+        session.steer("now")
+        app.action_stop()
+
+    on_first(monkeypatch, TurnFinished, send_and_stop)
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: status(app) == "Ready")
+        await wait_until(pilot, lambda: app.query_one(PromptBox).text != "")
+
+        assert app.query_one(PromptBox).text == "now\n\nlater"
+        assert len(provider.requests) == 1
+        assert waiting(app) == []
+
+
+async def test_a_failure_returns_what_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = FakeProvider([FAILURE, reply("Two")])
+    session = CodingSession(Path("unused"), settings=Settings(), provider=provider)
+    app = TerminalApp(session, Path("unused.json"))
+    on_first(monkeypatch, TurnFinished, lambda: session.steer("now"))
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: app.query_one(PromptBox).text == "now")
+
+        assert len(provider.requests) == 1
+
+
+async def test_every_message_from_the_user_is_shown_but_no_notes() -> None:
+    app = create_app(FakeProvider([]))
+    async with app.run_test():
+        transcript = app.query_one(Transcript)
+        await transcript.show(RunStarted())
+        for message in (
+            UserMessage(content="first"),
+            UserMessage(content="also this"),
+            UserMessage(content="[A note]", source="harness"),
+        ):
+            await transcript.show(MessageAdded(message=message))
+
+        assert shown(app) == ["first", "also this"]
 
 
 async def test_escape_stops_the_run_and_returns_waiting_messages() -> None:

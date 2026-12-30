@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 import harness.coding.session
-from harness.agent.events import RunFinished
+from harness.agent.commands import Waiting
+from harness.agent.events import AgentEvent, RequestStarted, RunFinished
 from harness.agent.retry import RetryPolicy
 from harness.agent.tools import Tool, create_tool
 from harness.ai.base import DataModel
@@ -88,6 +89,38 @@ async def test_cancel_stops_the_run(tmp_path: Path) -> None:
     assert [event async for event in run][-1] == RunFinished(
         reason="cancelled", turns=1
     )
+
+
+async def test_messages_sent_during_a_run_are_all_answered(tmp_path: Path) -> None:
+    provider = FakeProvider([reply(TextBlock(text=text)) for text in "1234"])
+    session = CodingSession.create(tmp_path, provider=provider)
+    seen = []
+
+    events: AsyncIterator[AgentEvent] | None = session.run("first")
+    while events is not None:
+        async for event in events:
+            seen.append(event)
+            if len(provider.requests) == 0 and isinstance(event, RequestStarted):
+                session.follow_up("third")
+                session.steer("second")
+                assert session.waiting == Waiting(
+                    steering=("second",), follow_ups=("third",)
+                )
+            if event == RunFinished(reason="done", turns=3):
+                session.steer("too late")
+        events = session.run_waiting()
+
+    prompts = [m.content for m in session.history if isinstance(m, UserMessage)]
+    assert prompts == ["first", "second", "third", "too late"]
+    assert [record.event for record in session.trace.records] == seen
+
+
+def test_waiting_messages_can_be_taken_back(tmp_path: Path) -> None:
+    session = CodingSession.create(tmp_path, provider=FakeProvider([]))
+    session.steer("a")
+
+    assert session.take_waiting() == Waiting(steering=("a",))
+    assert session.run_waiting() is None
 
 
 async def test_every_run_is_recorded(tmp_path: Path) -> None:

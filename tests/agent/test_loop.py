@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 import pytest
 from pydantic import JsonValue
 
+from harness.agent.cancel import StopSignal
 from harness.agent.events import (
     AgentEvent,
     MessageAdded,
@@ -13,8 +14,16 @@ from harness.agent.events import (
     RunFinished,
     ToolFinished,
     ToolStarted,
+    TurnFinished,
+    TurnStarted,
 )
-from harness.agent.loop import CANCEL_NOTE, run_loop
+from harness.agent.loop import (
+    CANCEL_NOTE,
+    Additions,
+    BetweenTurns,
+    add_nothing,
+    run_loop,
+)
 from harness.agent.retry import (
     DEFAULT_RETRY,
     LARGEST_JITTER,
@@ -28,6 +37,7 @@ from harness.ai.events import (
     ReasoningDelta,
     ResponseFailed,
     ResponseFinished,
+    ResponseOutcome,
     TextDelta,
     TextFinished,
     TextStarted,
@@ -447,10 +457,11 @@ async def run_and_cancel(
     when: Callable[[AgentEvent], bool],
     later: bool = False,
     tools: Sequence[Tool] = TOOLS,
+    between_turns: BetweenTurns = add_nothing,
 ) -> list[AgentEvent]:
     """Cancel once an event matches: while it is handled, or `later`, when the loop is
     already waiting for something else."""
-    cancel = asyncio.Event()
+    stop = StopSignal()
     events: list[AgentEvent] = []
     async with asyncio.timeout(5):
         async for event in run_loop(
@@ -461,14 +472,15 @@ async def run_and_cancel(
             history=(),
             prompt=PROMPT.content,
             retry=RetryPolicy(first_wait_seconds=60, longest_wait_seconds=60),
-            cancel=cancel,
+            stop=stop,
+            between_turns=between_turns,
         ):
             events.append(event)
             if when(event):
                 if later:
-                    asyncio.get_running_loop().call_later(0.01, cancel.set)
+                    asyncio.get_running_loop().call_later(0.01, stop.cancel)
                 else:
-                    cancel.set()
+                    stop.cancel()
     assert_everything_is_closed(events)
     return events
 
@@ -482,16 +494,16 @@ async def test_cancel_stops_a_reply_and_closes_everything(later: bool) -> None:
     )
 
     assert provider.closed
-    note = UserMessage(content=CANCEL_NOTE)
     seen = reply(TextBlock(text="It desc"))
-    assert events[-6:-2] == [
+    assert events[-6:-1] == [
         TextFinished(),
         RequestFinished(cancelled=True),
         MessageAdded(message=seen),
-        MessageAdded(message=note),
+        TurnFinished(number=1),
+        MessageAdded(message=CANCEL_NOTE),
     ]
     assert events[-1] == RunFinished(reason="cancelled", turns=1)
-    assert added(events) == [PROMPT, seen, note]
+    assert added(events) == [PROMPT, seen, CANCEL_NOTE]
 
 
 async def test_cancel_keeps_the_text_but_not_reasoning_or_tool_calls() -> None:
@@ -505,7 +517,7 @@ async def test_cancel_keeps_the_text_but_not_reasoning_or_tool_calls() -> None:
     assert added(events) == [
         PROMPT,
         reply(first, second),
-        UserMessage(content=CANCEL_NOTE),
+        CANCEL_NOTE,
     ]
 
 
@@ -516,7 +528,7 @@ async def test_cancel_before_any_text_adds_only_the_note() -> None:
         FakeProvider([answer]), lambda event: isinstance(event, ReasoningDelta)
     )
 
-    assert added(events) == [PROMPT, UserMessage(content=CANCEL_NOTE)]
+    assert added(events) == [PROMPT, CANCEL_NOTE]
 
 
 async def test_cancel_stops_a_retry_wait() -> None:
@@ -578,7 +590,7 @@ async def test_cancel_stops_the_running_tool_and_answers_every_call() -> None:
             content="Not run: cancelled by the user.",
             is_error=True,
         ),
-        UserMessage(content=CANCEL_NOTE),
+        CANCEL_NOTE,
     ]
     started = [event.call.id for event in events if isinstance(event, ToolStarted)]
     assert started == ["call_1", "call_2"]
@@ -611,4 +623,135 @@ async def test_cancel_after_the_whole_answer_changes_nothing() -> None:
     )
 
     assert added(events) == [PROMPT, ANSWER]
+    assert events[-1] == RunFinished(reason="done", turns=1)
+
+
+ALSO = UserMessage(content="Check the tests too")
+TOO = UserMessage(content="And the docs")
+
+
+class Adding:
+    """Gives out one item each time it is asked, and remembers how it was asked."""
+
+    def __init__(self, *items: Additions) -> None:
+        self._items = list(items)
+        self.asked: list[bool] = []
+
+    def __call__(self, ending: bool) -> Additions:
+        self.asked.append(ending)
+        return self._items.pop(0) if self._items else Additions()
+
+
+async def run_and_add(
+    provider: Provider, adding: Adding, max_turns: int = 50
+) -> list[AgentEvent]:
+    events = [
+        event
+        async for event in run_loop(
+            provider=provider,
+            model="fake",
+            system="Be helpful.",
+            tools=TOOLS,
+            history=(),
+            prompt=PROMPT.content,
+            max_turns=max_turns,
+            between_turns=adding,
+        )
+    ]
+    assert_everything_is_closed(events)
+    return events
+
+
+async def test_messages_are_added_between_the_results_and_the_next_request() -> None:
+    provider = FakeProvider([reply(call()), ANSWER])
+    adding = Adding(Additions([ALSO, TOO]))
+
+    events = await run_and_add(provider, adding)
+
+    result = ToolResultMessage(tool_call_id="call_1", content="contents of README.md")
+    assert provider.requests[1].messages == (PROMPT, reply(call()), result, ALSO, TOO)
+    assert added(events) == [PROMPT, reply(call()), result, ALSO, TOO, ANSWER]
+    place = events.index(MessageAdded(message=ALSO))
+    assert events[place - 1] == TurnFinished(number=1)
+    assert events[place + 2] == TurnStarted(number=2)
+    assert adding.asked == [False, True]
+
+
+async def test_a_message_after_the_final_answer_keeps_the_run_going() -> None:
+    second = reply(TextBlock(text="The tests pass."))
+    provider = FakeProvider([ANSWER, second])
+
+    events = await run_and_add(provider, Adding(Additions([ALSO])))
+
+    assert added(events) == [PROMPT, ANSWER, ALSO, second]
+    ends = [event for event in events if isinstance(event, RunFinished)]
+    assert ends == [RunFinished(reason="done", turns=2)]
+
+
+@pytest.mark.parametrize(("restart", "turns"), [(False, 3), (True, 4)])
+async def test_only_a_new_task_restarts_the_turn_count(
+    restart: bool, turns: int
+) -> None:
+    provider = FakeProvider([reply(call()) for _ in range(9)])
+    adding = Adding(Additions([ALSO], restart_turn_count=restart))
+
+    events = await run_and_add(provider, adding, max_turns=3)
+
+    assert events[-1] == RunFinished(reason="turn_limit", turns=turns)
+
+
+@pytest.mark.parametrize(
+    ("last", "reason"),
+    [
+        (ANSWER, "done"),
+        (reply(call()), "turn_limit"),
+        (ResponseFailed(error=BAD_KEY), "failed"),
+        (ResponseFinished(message=ANSWER, stop_reason="max_tokens"), "max_tokens"),
+    ],
+)
+async def test_nothing_is_added_when_no_turn_can_follow(
+    last: AssistantMessage | ResponseOutcome, reason: str
+) -> None:
+    adding = Adding()
+    # Only the first two end because of the limit. The others must stop before it.
+    max_turns = 1 if reason in ("done", "turn_limit") else 50
+
+    events = await run_and_add(FakeProvider([last]), adding, max_turns=max_turns)
+
+    assert adding.asked == []
+    end = events[-1]
+    assert isinstance(end, RunFinished) and end.reason == reason
+
+
+async def test_cancel_after_the_last_tool_ends_the_run_in_that_turn() -> None:
+    events = await run_and_cancel(
+        FakeProvider([reply(call())]), lambda event: isinstance(event, ToolFinished)
+    )
+
+    assert added(events)[-1] == CANCEL_NOTE
+    assert events[-1] == RunFinished(reason="cancelled", turns=1)
+
+
+def test_clearing_an_interrupt_never_undoes_a_cancel() -> None:
+    stop = StopSignal()
+    stop.interrupt()
+    stop.clear_interrupt()
+    assert not stop.flag.is_set()
+
+    stop.cancel()
+    stop.clear_interrupt()
+    assert stop.flag.is_set()
+
+
+async def test_nothing_is_added_after_a_cancel() -> None:
+    """Also when the final answer was already there, so the run still ends as done."""
+    adding = Adding(Additions([ALSO]))
+
+    events = await run_and_cancel(
+        FakeProvider([ANSWER]),
+        lambda event: isinstance(event, TurnFinished),
+        between_turns=adding,
+    )
+
+    assert adding.asked == []
     assert events[-1] == RunFinished(reason="done", turns=1)

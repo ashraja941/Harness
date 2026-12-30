@@ -25,4 +25,33 @@ class Cancel(DataModel):
     type: Literal["cancel"] = "cancel"
 
 
-type AgentCommand = Annotated[Prompt | Cancel, Field(discriminator="type")]
+class Steer(DataModel):
+    """Add this text before the next request, without interrupting anything."""
+
+    type: Literal["steer"] = "steer"
+    text: str = Field(min_length=1)
+
+
+class FollowUp(DataModel):
+    """Go on with this text when the agent would otherwise stop."""
+
+    type: Literal["follow_up"] = "follow_up"
+    text: str = Field(min_length=1)
+
+
+class Interrupt(DataModel):
+    """Stop the current reply or tool, and go on with the steering messages now."""
+
+    type: Literal["interrupt"] = "interrupt"
+
+
+type AgentCommand = Annotated[
+    Prompt | Cancel | Steer | FollowUp | Interrupt, Field(discriminator="type")
+]
+
+
+class Waiting(DataModel):
+    """The messages that the agent has not taken yet, oldest first."""
+
+    steering: tuple[str, ...] = ()
+    follow_ups: tuple[str, ...] = ()

@@ -82,8 +82,7 @@ use it together.
 - **The key in `.env` is never copied into the environment,** because the commands that
   the agent runs would inherit it. Other lines in `.env` are ignored.
 - **Messages sent during a run belong in the agent layer,** as in Tau and Pi, because only
-  the loop knows when one can be added. The terminal app holds them until steering is
-  built.
+  the loop knows when one can be added.
 - **A test checks that imports only point down,** and that applications use only
   `CodingSession` and the plain data around it.
 
@@ -101,7 +100,10 @@ use it together.
 - **A failing tool does not stop the others.** Its error goes back to the model, which
   decides what to do.
 - **Tools run one at a time,** in the order the model asked for them.
-- **The turn limit is 50** unless the settings say otherwise.
+- **The turn limit is 50** unless the settings say otherwise. A follow-up is a new task, so
+  the count starts again.
+- **Steering messages go in all at once, follow-ups one at a time,** so that each task is
+  finished before the next one. Pi takes one at a time for both.
 
 ### Tools
 
@@ -132,6 +134,9 @@ use it together.
 - **Every tool call gets a result,** also when it was cancelled or never ran.
 - **A cancelled run ends with a user message,** `[The user stopped this run.]`, so the
   model knows why the work stopped.
+- **Sending a message now interrupts only the turn.** It stops the work as a cancel does,
+  but the run goes on, and the model is told that it was interrupted, not stopped. A cancel
+  always wins.
 
 ### Providers and errors
 
@@ -155,6 +160,10 @@ use it together.
 
 ### Terminal app
 
+- **During a run, Enter steers and Tab sends a follow-up.** Tau and Pi use Alt+Enter for
+  the second, but that is full screen in Windows Terminal.
+- **Enter on the empty box sends the waiting steering now.** It needs no extra key, but a
+  double Enter by accident can stop a tool.
 - **Textual,** because typing while the agent works was a must. Tau uses it too; Pi wrote
   its own library.
 - **It keeps no conversation.** The agent does, and the app draws its events.

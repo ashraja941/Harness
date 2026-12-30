@@ -9,6 +9,7 @@ import os
 import secrets
 import signal
 import sys
+import threading
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +20,7 @@ from harness.agent.events import RunFinished
 from harness.ai.errors import InvalidKeyError
 from harness.coding.session import CodingSession, MissingKeyError
 from harness.coding.settings import (
+    Settings,
     SettingsError,
     apply_overrides,
     load_settings,
@@ -63,11 +65,14 @@ def main(arguments: Sequence[str] | None = None) -> int:
     For --help and bad flags, argparse exits by itself instead of returning.
     """
     _use_utf8_output()
+    bad_settings = False
     try:
         settings, warnings = load_settings(user_settings_path())
     except SettingsError as error:
+        # Go on until the flags are read, because --help should still work.
         print(error)
-        return EXIT_USAGE
+        bad_settings = True
+        settings, warnings = Settings(), []
     for warning in warnings:
         print(warning)
     parser = argparse.ArgumentParser(
@@ -103,6 +108,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
         help="save every event to traces/ (always done when a run fails)",
     )
     options = parser.parse_args(arguments, namespace=Options())
+    if bad_settings:
+        return EXIT_USAGE
     if options.prompt is not None and not options.prompt.strip():
         parser.error("the prompt is empty")
     # Flags win over the settings file. A flag that was not given is None.
@@ -146,8 +153,9 @@ def _converse(
 ) -> int:
     """Open the full-screen app until the user leaves, and save a trace if needed.
 
-    One trace covers the whole conversation. It is saved for the same reasons as after
-    a single prompt.
+    One trace covers the whole conversation. It is saved when asked for, when a run
+    failed or when the app crashed. Not when a run was stopped, unlike after a single
+    prompt: here that is a normal part of the conversation.
     """
     # Loading Textual is slow, so only do it when it is needed.
     from harness.frontends.terminal import TerminalApp
@@ -177,8 +185,9 @@ def _run(session: CodingSession, prompt: str, folder: Path, *, trace: bool) -> i
     """
     crashed = True
     stopped = False
+    ctrl_c = threading.Event()
     try:
-        succeeded = asyncio.run(_print_run(session, prompt))
+        succeeded = asyncio.run(_print_run(session, prompt, ctrl_c))
         crashed = False
         last = session.trace.records[-1].event
         stopped = isinstance(last, RunFinished) and last.reason == "cancelled"
@@ -189,18 +198,24 @@ def _run(session: CodingSession, prompt: str, folder: Path, *, trace: bool) -> i
     except OSError as error:
         if not _reader_has_left(error):
             raise
-        # That is no crash. Python would try to write the rest once more when it exits,
-        # so give it nowhere to go.
-        output: int = sys.stdout.fileno()
-        os.dup2(os.open(os.devnull, os.O_WRONLY), output)
-        crashed = False
-        return EXIT_NO_ANSWER
+        _discard(sys.stdout)
+        crashed = False  # That is no crash.
+        # Ctrl+C also stops the program that reads our output: `harness ... | tee`.
+        stopped = ctrl_c.is_set()
+        return EXIT_INTERRUPTED if stopped else EXIT_NO_ANSWER
     finally:
         if trace or crashed or stopped or session.trace.failed:
             _save_trace(session.trace, folder)
     if stopped:
         return EXIT_INTERRUPTED
     return EXIT_OK if succeeded else EXIT_NO_ANSWER
+
+
+def _discard(output: TextIO) -> None:
+    """Give output that nobody reads any more nowhere to go. Otherwise Python tries to
+    write the rest once more when it exits, and a failure there changes our exit code.
+    """
+    os.dup2(os.open(os.devnull, os.O_WRONLY), output.fileno())
 
 
 def _reader_has_left(error: OSError) -> bool:
@@ -213,18 +228,28 @@ def _reader_has_left(error: OSError) -> bool:
     )
 
 
-async def _print_run(session: CodingSession, prompt: str) -> bool:
-    """Print a run. The first Ctrl+C cancels it, and a second one stops the program."""
+async def _print_run(
+    session: CodingSession, prompt: str, ctrl_c: threading.Event
+) -> bool:
+    """Print a run. The first Ctrl+C cancels it, and a second one stops the program.
+
+    `ctrl_c` is set at the first one, because the run may not live to report it.
+    """
     loop = asyncio.get_running_loop()
     usual_handler = signal.getsignal(signal.SIGINT)
 
     def cancel() -> None:
-        # Not to the normal output, which Ctrl+C may have closed: `harness ... | tee`.
-        print("\nStopping. Ctrl+C again stops at once.", file=sys.stderr)
         session.cancel()
+        # Not to the normal output, which Ctrl+C may have closed: `harness ... | tee`.
+        # With `2>&1` this one is closed too.
+        try:
+            print("\nStopping. Ctrl+C again stops at once.", file=sys.stderr)
+        except OSError:
+            _discard(sys.stderr)
 
     def on_ctrl_c(number: int, frame: FrameType | None) -> None:
         signal.signal(signal.SIGINT, usual_handler)
+        ctrl_c.set()
         # The loop may be asleep until the model answers, and this wakes it.
         loop.call_soon_threadsafe(cancel)
 
@@ -236,8 +261,8 @@ async def _print_run(session: CodingSession, prompt: str) -> bool:
 
 
 def _save_trace(recorder: TraceRecorder, folder: Path) -> None:
-    # The random part keeps two runs at once from sharing a file. The time alone cannot:
-    # the clock on Windows only moves about once a millisecond.
+    # The time only has seconds. The random part keeps two runs in the same second from
+    # sharing a file.
     name = f"{datetime.now():%Y-%m-%d_%H-%M-%S}_{secrets.token_hex(4)}.jsonl"
     path = folder / "traces" / name
     try:

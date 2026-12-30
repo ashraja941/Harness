@@ -1,4 +1,5 @@
 import asyncio
+import io
 import os
 import signal
 import subprocess
@@ -58,6 +59,20 @@ def test_the_help_can_show_a_model_name_with_a_percent_sign(
     assert "(now: 100%)" in capsys.readouterr().out
 
 
+def test_the_help_works_with_a_bad_settings_file(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (home / ".harness").mkdir()
+    (home / ".harness" / "settings.json").write_text("{")
+
+    with pytest.raises(SystemExit) as stop:
+        main(["--help"])
+
+    assert stop.value.code == 0
+    output = capsys.readouterr().out
+    assert "not valid JSON" in output and "exit codes:" in output
+
+
 def test_an_empty_prompt_is_not_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setattr(harness.cli, "_run", lambda *args, **kwargs: 0)
@@ -98,6 +113,35 @@ def test_a_reader_that_leaves_early_is_no_crash(tmp_path: Path) -> None:
 
     assert (done.returncode, done.stderr) == (1, "")
     assert not (tmp_path / "traces").exists()
+
+
+def test_ctrl_c_that_also_stops_the_reader_is_no_failure(tmp_path: Path) -> None:
+    script = """
+import signal
+from harness import cli
+
+print_events = cli.print_events
+
+async def press_ctrl_c_and_print(events):
+    signal.raise_signal(signal.SIGINT)
+    return await print_events(events)
+
+cli.print_events = press_ctrl_c_and_print
+exit(cli.main(["--demo"]))
+"""
+    read_end, write_end = os.pipe()
+    os.close(read_end)  # Like `harness ... 2>&1 | tee`, after tee has stopped.
+
+    done = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        stdout=write_end,
+        stderr=write_end,
+    )
+    os.close(write_end)
+
+    assert done.returncode == 130
+    assert len(saved_traces(tmp_path)) == 1
 
 
 def test_a_prompt_needs_an_api_key(
@@ -277,17 +321,41 @@ def press_ctrl_c() -> None:
         os.kill(os.getpid(), signal.SIGINT)
 
 
+class SilentProvider(FakeProvider):
+    """Never answers, and presses Ctrl+C."""
+
+    @override
+    async def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
+        # From another thread and a little later, when the program only waits.
+        threading.Timer(0.05, press_ctrl_c).start()
+        await asyncio.wait_for(asyncio.Event().wait(), timeout=5)
+        yield TextStarted()
+
+
+def test_ctrl_c_cancels_the_run_even_if_it_cannot_say_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class ClosedPipe(io.StringIO):
+        @override
+        def write(self, text: str) -> int:
+            raise BrokenPipeError
+
+        @override
+        def fileno(self) -> int:
+            return unread.fileno()
+
+    unread = (tmp_path / "stderr").open("w")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(harness.cli, "create_demo_provider", lambda: SilentProvider([]))
+    monkeypatch.setattr(sys, "stderr", ClosedPipe())
+
+    with unread:
+        assert main(["--demo"]) == 130
+
+
 def test_ctrl_c_cancels_the_run_and_saves_a_complete_trace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    class SilentProvider(FakeProvider):
-        @override
-        async def stream(self, request: ModelRequest) -> AsyncIterator[ProviderEvent]:
-            # From another thread and a little later, when the program only waits.
-            threading.Timer(0.05, press_ctrl_c).start()
-            await asyncio.Event().wait()
-            yield TextStarted()
-
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(harness.cli, "create_demo_provider", lambda: SilentProvider([]))
     handler = signal.getsignal(signal.SIGINT)

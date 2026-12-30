@@ -1,7 +1,8 @@
 """Waiting for something, but not after the user has cancelled.
 
-A cancel is a flag that `Agent.cancel` sets. The loop waits for its work and the flag
-together, so it notices a cancel even while a model or a retry keeps it waiting.
+A cancel is a flag that `Agent.cancel` or `Agent.interrupt` sets. The loop waits for
+its work and the flag together, so it notices even while a model or a retry keeps it
+waiting.
 
 Cancelling the asyncio task instead would be shorter, but the loop shares its task with
 the frontend that reads the events. The cancel could then hit the frontend, and the
@@ -10,6 +11,28 @@ closing events would never arrive.
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
+
+
+class StopSignal:
+    """Tells the loop to stop: only the work of this turn, or the whole run."""
+
+    def __init__(self) -> None:
+        self.flag = asyncio.Event()
+        """Set if the current work must stop, for either reason."""
+        self.cancelled = False
+        """True if the run must end too. It stays true, so a cancel always wins."""
+
+    def cancel(self) -> None:
+        self.cancelled = True
+        self.flag.set()
+
+    def interrupt(self) -> None:
+        self.flag.set()
+
+    def clear_interrupt(self) -> None:
+        """Let the next turn work again, unless the run was cancelled."""
+        if not self.cancelled:
+            self.flag.clear()
 
 
 async def wait_unless_cancelled[T](

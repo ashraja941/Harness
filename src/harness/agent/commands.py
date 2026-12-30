@@ -39,8 +39,14 @@ class FollowUp(DataModel):
     text: str = Field(min_length=1)
 
 
+class Interrupt(DataModel):
+    """Stop the current reply or tool, and go on with the steering messages now."""
+
+    type: Literal["interrupt"] = "interrupt"
+
+
 type AgentCommand = Annotated[
-    Prompt | Cancel | Steer | FollowUp, Field(discriminator="type")
+    Prompt | Cancel | Steer | FollowUp | Interrupt, Field(discriminator="type")
 ]
 
 

@@ -157,6 +157,14 @@ class CodingSession:
         """
         self._agent.cancel()
 
+    def interrupt(self) -> None:
+        """Stop the current reply or tool, and go on with the steering messages now.
+
+        Like `cancel`, but the run does not end. It does nothing without steering that
+        waits, or without a run. What a stopped tool already did is not undone.
+        """
+        self._agent.interrupt()
+
 
 def _find_key(folder: Path) -> str:
     """The API key from the environment, or else from `.env` in the folder.

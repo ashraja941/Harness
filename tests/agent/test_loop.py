@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 import pytest
 from pydantic import JsonValue
 
+from harness.agent.cancel import StopSignal
 from harness.agent.events import (
     AgentEvent,
     MessageAdded,
@@ -460,7 +461,7 @@ async def run_and_cancel(
 ) -> list[AgentEvent]:
     """Cancel once an event matches: while it is handled, or `later`, when the loop is
     already waiting for something else."""
-    cancel = asyncio.Event()
+    stop = StopSignal()
     events: list[AgentEvent] = []
     async with asyncio.timeout(5):
         async for event in run_loop(
@@ -471,15 +472,15 @@ async def run_and_cancel(
             history=(),
             prompt=PROMPT.content,
             retry=RetryPolicy(first_wait_seconds=60, longest_wait_seconds=60),
-            cancel=cancel,
+            stop=stop,
             between_turns=between_turns,
         ):
             events.append(event)
             if when(event):
                 if later:
-                    asyncio.get_running_loop().call_later(0.01, cancel.set)
+                    asyncio.get_running_loop().call_later(0.01, stop.cancel)
                 else:
-                    cancel.set()
+                    stop.cancel()
     assert_everything_is_closed(events)
     return events
 
@@ -494,10 +495,11 @@ async def test_cancel_stops_a_reply_and_closes_everything(later: bool) -> None:
 
     assert provider.closed
     seen = reply(TextBlock(text="It desc"))
-    assert events[-6:-2] == [
+    assert events[-6:-1] == [
         TextFinished(),
         RequestFinished(cancelled=True),
         MessageAdded(message=seen),
+        TurnFinished(number=1),
         MessageAdded(message=CANCEL_NOTE),
     ]
     assert events[-1] == RunFinished(reason="cancelled", turns=1)
@@ -719,6 +721,26 @@ async def test_nothing_is_added_when_no_turn_can_follow(
     assert adding.asked == []
     end = events[-1]
     assert isinstance(end, RunFinished) and end.reason == reason
+
+
+async def test_cancel_after_the_last_tool_ends_the_run_in_that_turn() -> None:
+    events = await run_and_cancel(
+        FakeProvider([reply(call())]), lambda event: isinstance(event, ToolFinished)
+    )
+
+    assert added(events)[-1] == CANCEL_NOTE
+    assert events[-1] == RunFinished(reason="cancelled", turns=1)
+
+
+def test_clearing_an_interrupt_never_undoes_a_cancel() -> None:
+    stop = StopSignal()
+    stop.interrupt()
+    stop.clear_interrupt()
+    assert not stop.flag.is_set()
+
+    stop.cancel()
+    stop.clear_interrupt()
+    assert stop.flag.is_set()
 
 
 async def test_nothing_is_added_after_a_cancel() -> None:

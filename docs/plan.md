@@ -134,6 +134,9 @@ use it together.
 - **Every tool call gets a result,** also when it was cancelled or never ran.
 - **A cancelled run ends with a user message,** `[The user stopped this run.]`, so the
   model knows why the work stopped.
+- **Sending a message now interrupts only the turn.** It stops the work as a cancel does,
+  but the run goes on, and the model is told that it was interrupted, not stopped. A cancel
+  always wins.
 
 ### Providers and errors
 
@@ -159,6 +162,8 @@ use it together.
 
 - **During a run, Enter steers and Tab sends a follow-up.** Tau and Pi use Alt+Enter for
   the second, but that is full screen in Windows Terminal.
+- **Enter on the empty box sends the waiting steering now.** It needs no extra key, but a
+  double Enter by accident can stop a tool.
 - **Textual,** because typing while the agent works was a must. Tau uses it too; Pi wrote
   its own library.
 - **It keeps no conversation.** The agent does, and the app draws its events.

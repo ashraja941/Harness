@@ -1,21 +1,27 @@
+import asyncio
 from collections.abc import Callable
 
 import pytest
 from pydantic import JsonValue
 
 from harness.agent.agent import Agent
-from harness.agent.commands import Cancel, FollowUp, Steer, Waiting
+from harness.agent.commands import Cancel, FollowUp, Interrupt, Steer, Waiting
 from harness.agent.events import (
     AgentEvent,
     MessageAdded,
     RequestStarted,
+    RetryWaiting,
     RunFinished,
     RunStarted,
+    ToolFinished,
     ToolStarted,
+    TurnFinished,
     TurnStarted,
 )
-from harness.agent.loop import CANCEL_NOTE
+from harness.agent.loop import CANCEL_NOTE, INTERRUPT_NOTE
 from harness.agent.tools import Tool
+from harness.ai.errors import ErrorInfo
+from harness.ai.events import ResponseFailed, ResponseOutcome, TextDelta
 from harness.ai.messages import (
     AssistantMessage,
     Message,
@@ -188,7 +194,7 @@ async def test_cancel_when_nothing_is_running_is_ignored() -> None:
 async def run_and_send(
     agent: Agent,
     when: Callable[[AgentEvent], bool],
-    *commands: Cancel | Steer | FollowUp,
+    *commands: Cancel | Steer | FollowUp | Interrupt,
 ) -> list[AgentEvent]:
     """Run "go", and send the commands the first time an event matches."""
     events: list[AgentEvent] = []
@@ -341,3 +347,137 @@ async def test_run_waiting_loses_nothing_when_the_agent_is_busy() -> None:
 
     assert agent.waiting == Waiting(steering=("a",))
     await run.aclose()
+
+
+NOW = (Steer(text="now"), Interrupt())
+"""What the terminal app sends for a message that cannot wait."""
+
+
+async def test_an_interrupted_reply_keeps_its_text_and_the_run_goes_on() -> None:
+    provider = FakeProvider([answer("One and more"), answer("Two")])
+
+    events = await run_and_send(
+        create_agent(provider), lambda event: isinstance(event, TextDelta), *NOW
+    )
+
+    shown = "".join(event.text for event in events if isinstance(event, TextDelta))
+    seen = shown.removesuffix("Two")
+    assert seen != "One and more"
+    assert provider.requests[1].messages == (
+        UserMessage(content="go"),
+        answer(seen),
+        INTERRUPT_NOTE,
+        UserMessage(content="now"),
+    )
+    assert events[-1] == RunFinished(reason="done", turns=2)
+
+
+async def test_an_interrupt_stops_the_tools_and_answers_every_call() -> None:
+    calls = tuple(ToolCallBlock(id=id, name="read", arguments={}) for id in "12")
+    asks = AssistantMessage(provider="fake", model="fake", content=calls)
+    provider = FakeProvider([asks, READ_CALL, answer("Done.")])
+
+    events = await run_and_send(
+        create_agent(provider), lambda event: isinstance(event, ToolStarted), *NOW
+    )
+
+    assert provider.requests[1].messages[2:] == (
+        ToolResultMessage(
+            tool_call_id="1", content="Cancelled by the user.", is_error=True
+        ),
+        ToolResultMessage(
+            tool_call_id="2", content="Not run: cancelled by the user.", is_error=True
+        ),
+        INTERRUPT_NOTE,
+        UserMessage(content="now"),
+    )
+    # Tools work again in the next turn.
+    assert provider.requests[2].messages[-1] == READ_RESULT
+    assert events[-1] == RunFinished(reason="done", turns=3)
+
+
+async def test_an_interrupt_ends_a_retry_wait() -> None:
+    busy = ErrorInfo(
+        kind="rate_limit", message="", retryable=True, retry_after_seconds=5
+    )
+    provider = FakeProvider([ResponseFailed(error=busy), answer("Done.")])
+
+    async with asyncio.timeout(2):
+        events = await run_and_send(
+            create_agent(provider), lambda event: isinstance(event, RetryWaiting), *NOW
+        )
+
+    assert provider.requests[1].messages[-1] == UserMessage(content="now")
+    assert events[-1] == RunFinished(reason="done", turns=2)
+
+
+@pytest.mark.parametrize(
+    ("first", "moment"),
+    [(answer("One."), TurnFinished), (READ_CALL, ToolFinished)],
+)
+async def test_an_interrupt_that_stops_nothing_is_normal_steering(
+    first: AssistantMessage | ResponseOutcome, moment: type
+) -> None:
+    provider = FakeProvider([first, READ_CALL, answer("Done.")])
+    agent = create_agent(provider)
+
+    events = await run_and_send(agent, lambda event: isinstance(event, moment), *NOW)
+
+    assert provider.requests[1].messages[-1] == UserMessage(content="now")
+    assert INTERRUPT_NOTE not in agent.history
+    # The interrupt is over: the next turn is not stopped by it.
+    assert events[-1] == RunFinished(reason="done", turns=3)
+
+
+async def test_a_cancel_wins_over_an_interrupt() -> None:
+    agent = create_agent(FakeProvider([answer("One.")]))
+
+    events = await run_and_send(
+        agent, lambda event: isinstance(event, TextDelta), *NOW, Cancel()
+    )
+
+    assert events[-1] == RunFinished(reason="cancelled", turns=1)
+    assert agent.history[-1] == CANCEL_NOTE
+    assert agent.waiting == Waiting(steering=("now",))
+
+
+async def test_a_cancel_just_after_an_interrupted_turn_still_ends_the_run() -> None:
+    provider = FakeProvider([answer("One."), answer("Two.")])
+    agent = create_agent(provider)
+    agent.steer("now")
+
+    events = []
+    async for event in agent.run("go"):
+        events.append(event)
+        if isinstance(event, TextDelta):
+            agent.interrupt()
+        if event == MessageAdded(message=INTERRUPT_NOTE):
+            agent.cancel()
+
+    assert events[-1] == RunFinished(reason="cancelled", turns=2)
+    assert len(provider.requests) == 1
+    assert agent.waiting == Waiting(steering=("now",))
+
+
+async def test_an_interrupt_without_steering_does_nothing() -> None:
+    agent = create_agent(FakeProvider([answer("One."), answer("Two.")]))
+    agent.interrupt()  # No run either.
+
+    events = await run_and_send(
+        agent,
+        lambda event: isinstance(event, TextDelta),
+        FollowUp(text="later"),
+        Interrupt(),
+    )
+
+    assert answer("One.") in agent.history
+    assert events[-1] == RunFinished(reason="done", turns=2)
+
+
+async def test_an_interrupt_in_the_last_turn_ends_at_the_limit() -> None:
+    agent = create_agent(FakeProvider([answer("One.")]), max_turns=1)
+
+    events = await run_and_send(agent, lambda event: isinstance(event, TextDelta), *NOW)
+
+    assert events[-1] == RunFinished(reason="turn_limit", turns=1)
+    assert agent.waiting == Waiting(steering=("now",))

@@ -72,9 +72,9 @@ ai  --ProviderEvent-->  agent loop  --AgentEvent-->  CodingSession  -->  fronten
 Events go up and commands come down. A frontend calls the methods of `CodingSession`.
 Commands also exist as plain data, for when a server needs them. They are in
 `src/harness/agent/commands.py`: `Prompt` starts a run, `Cancel` stops the one that is
-going, and `Steer` and `FollowUp` [add a message to it](#a-message-added-during-a-run). A
-cancelled run still finishes everything it started, and ends with `RunFinished` with reason
-`cancelled`.
+going, and `Steer`, `FollowUp` and `Interrupt` are for
+[messages during a run](#a-message-added-during-a-run). A cancelled run still finishes
+everything it started, and ends with `RunFinished` with reason `cancelled`.
 
 A frontend never talks to the `ai` layer. The loop receives each provider event and
 decides what to do with it:
@@ -123,8 +123,8 @@ RunStarted
 │  │  ├─ TextFinished
 │  ├─ RequestFinished                cancelled
 │  ├─ MessageAdded                   AssistantMessage: the text so far
-│  ├─ MessageAdded                   UserMessage: [The user stopped this run.]
 ├─ TurnFinished                      number=1
+├─ MessageAdded                      UserMessage: [The user stopped this run.]
 RunFinished                          reason=cancelled, turns=1
 ```
 
@@ -150,7 +150,8 @@ reject a history where a call has no result, so every call still gets one:
 │  ├─ ToolFinished                   call_2, "Cancelled by the user."
 │  ├─ MessageAdded                   ToolResultMessage: the same
 │  ├─ MessageAdded                   call_3, "Not run: cancelled by the user."
-│  ├─ MessageAdded                   UserMessage: [The user stopped this run.]
+├─ TurnFinished
+├─ MessageAdded                      UserMessage: [The user stopped this run.]
 ```
 
 We stop waiting for a tool, but only the tool can stop its own work. `read` uses a
@@ -180,6 +181,24 @@ numbers go on. What is not taken, such as a message that arrives while the run i
 stays in the lists. `run_waiting` starts a run with it, and `take_waiting` takes it back.
 No event says what is waiting: it would be late, because events only come when the loop
 moves. Read `waiting` instead.
+
+### Sending it now
+
+`interrupt` stops the reply, tool or retry wait that is going, so that the steering messages
+go in at once. The turn closes as it does after a cancel, but the run goes on:
+
+```text
+│  ├─ ToolFinished                   call_1, "Cancelled by the user."
+│  ├─ MessageAdded                   ToolResultMessage: the same
+├─ TurnFinished                      number=1
+├─ MessageAdded                      UserMessage: [The user interrupted this to send a message.]
+├─ MessageAdded                      UserMessage: "Use the other file"
+├─ TurnStarted                       number=2
+```
+
+If the reply and its tools were just done, nothing was stopped and there is no note. A cancel
+always wins, also when it comes after the interrupt. After the last turn the limit allows,
+the run ends as `turn_limit`.
 
 ## A request that is retried
 

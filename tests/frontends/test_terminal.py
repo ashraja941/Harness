@@ -212,6 +212,26 @@ async def test_enter_steers_and_tab_sends_a_follow_up() -> None:
     assert len(runs) == 1
 
 
+async def test_enter_on_the_empty_box_sends_what_waits_now() -> None:
+    provider = PausingProvider(reply("One and more"), reply("Two"))
+    app = create_app(provider)
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "One" in shown(app))
+        await ask(pilot, "second")
+        await press(pilot, "tab")  # Not this one.
+        await pilot.pause()
+        assert waiting(app) == ["Waiting: second"]
+
+        await press(pilot, "enter")
+        await wait_until(pilot, lambda: len(provider.requests) == 2)
+        provider.gate.set()
+        await wait_until(pilot, lambda: status(app) == "Ready")
+
+        assert shown(app) == ["first", "One", "second", "Two"]
+        assert waiting(app) == []
+
+
 async def test_tab_works_like_enter_when_the_agent_is_idle() -> None:
     app = create_app(FakeProvider([reply("One")]))
     async with app.run_test() as pilot:

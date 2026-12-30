@@ -1,10 +1,10 @@
 """The agent: remembers the conversation and starts runs."""
 
-import asyncio
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
 
-from harness.agent.commands import Cancel, FollowUp, Steer, Waiting
+from harness.agent.cancel import StopSignal
+from harness.agent.commands import Cancel, FollowUp, Interrupt, Steer, Waiting
 from harness.agent.events import AgentEvent, MessageAdded
 from harness.agent.loop import Additions, run_loop
 from harness.agent.retry import DEFAULT_RETRY, RetryPolicy
@@ -48,7 +48,7 @@ class Agent:
         self._max_output_tokens = max_output_tokens
         self._retry = retry
         self._running = False
-        self._cancel = asyncio.Event()
+        self._stop = StopSignal()
         self._steering: list[str] = []
         self._follow_ups: list[str] = []
 
@@ -69,7 +69,7 @@ class Agent:
         # Not in `_work`, which only begins when the first event is read. `cancel` has
         # to work before that.
         self._running = True
-        self._cancel = asyncio.Event()  # A new flag, so an old cancel cannot stop it.
+        self._stop = StopSignal()  # A new one, so an old cancel cannot stop it.
         return self._work(prompt)
 
     def run_waiting(self) -> AsyncGenerator[AgentEvent, None] | None:
@@ -98,7 +98,7 @@ class Agent:
                 effort=self._effort,
                 max_output_tokens=self._max_output_tokens,
                 retry=self._retry,
-                cancel=self._cancel,
+                stop=self._stop,
                 between_turns=self._take_next,
             )
             async with aclosing(events):
@@ -117,7 +117,16 @@ class Agent:
         it started, and ends with the reason `cancelled`.
         """
         if self._running:
-            self._cancel.set()
+            self._stop.cancel()
+
+    def interrupt(self) -> None:
+        """Stop the current reply or tool, and go on with the steering messages now.
+
+        Like `cancel`, but the run does not end. It does nothing without steering that
+        waits, or without a run. What a stopped tool already did is not undone.
+        """
+        if self._running and self._steering:
+            self._stop.interrupt()
 
     def steer(self, text: str) -> None:
         """Add a message before the next request, without interrupting anything.
@@ -160,7 +169,7 @@ class Agent:
             return Additions([message], restart_turn_count=True)
         return Additions()
 
-    def send(self, command: Cancel | Steer | FollowUp) -> None:
+    def send(self, command: Cancel | Steer | FollowUp | Interrupt) -> None:
         """Carry out a command that arrived as data.
 
         Prompt is not accepted here, because `run` has to hand back its events.
@@ -172,3 +181,5 @@ class Agent:
                 self.steer(command.text)
             case FollowUp():
                 self.follow_up(command.text)
+            case Interrupt():
+                self.interrupt()

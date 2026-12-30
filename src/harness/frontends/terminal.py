@@ -139,6 +139,8 @@ class TerminalApp(App[None]):
     async def on_prompt_box_submitted(self, message: PromptBox.Submitted) -> None:
         text = message.text.strip()
         if not text:
+            if not message.follow_up:
+                self._session.interrupt()  # Sends what is waiting now.
             return
         if text == "/exit":
             await self.action_quit()

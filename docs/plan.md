@@ -109,6 +109,10 @@ use it together.
 
 - **`read` returns at most 2,000 lines or 50 KB,** as in Pi, Tau and opencode, and says how
   to continue. It counts all the lines of the file, so the model knows how much is left.
+- **Lenient when reading, strict when writing.** `read` converts UTF-16 with a marker, and
+  shows other text with � for what it cannot read. It never guesses an encoding: a wrong
+  guess looks right. Changing a file must keep its encoding, or be refused. Pi saves the �,
+  and Claude Code did too until it refused such edits.
 - **Line numbers and the total are settings,** `read.line_numbers` (off) and
   `read.show_total` (on), so that we can compare how well the agent works with each.
 - **`find` and `search` stay when the shell arrives,** so that agents which may only read

@@ -21,6 +21,9 @@ LONG_LINE_CHARACTERS = 2000
 # UTF-16 has to be converted as a whole, so it must fit in memory.
 MAX_UTF16_BYTES = 10 * 1024 * 1024
 
+# With a larger part of unreadable characters than this, the rest is no use either.
+MOST_UNREADABLE = 0.3
+
 
 class ReadOptions(DataModel):
     """What the user can choose about `read`."""
@@ -84,9 +87,9 @@ def _read_text(folder: Path, arguments: ReadArguments, options: ReadOptions) -> 
             file.seek(0)
             if start.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
                 return _read_part(_utf16_to_utf8(file, requested), arguments, options)
+            if b"\0" in start:  # Also when a later part is asked for.
+                raise ToolError(f"{requested} is not a text file.")
             return _read_part(file, arguments, options)
-    except UnicodeDecodeError as error:
-        raise ToolError(f"{requested} is not a text file.") from error
     except OSError as error:
         raise ToolError(f"Could not read {requested}: {error.strerror}.") from error
 
@@ -126,17 +129,29 @@ def _read_part(file: BinaryIO, arguments: ReadArguments, options: ReadOptions) -
     if not lines and first > 1:
         raise _past_the_end(arguments, last)
 
-    # A cut line can end halfway a character. This decoder leaves that character out.
-    text = codecs.getincrementaldecoder("utf-8")().decode(
-        b"".join(lines), final=not cut
-    )
+    notes = []
+    content = b"".join(lines)
+    try:
+        # A cut line can end halfway a character. This decoder leaves that one out.
+        text = codecs.getincrementaldecoder("utf-8")().decode(content, final=not cut)
+    except UnicodeDecodeError:
+        # Such as Windows-1252. Guessing the encoding could show wrong characters, and
+        # nobody would notice.
+        text = content.decode(errors="replace")
+        if text.count("\ufffd") > MOST_UNREADABLE * len(text):
+            raise ToolError(
+                f"{arguments.path} is not a text file, or not in UTF-8 or UTF-16."
+            ) from None
+        notes.append(
+            "[This file is not valid UTF-8. Each \ufffd is a character that could "
+            "not be read.]"
+        )
     if "\0" in text:
         raise ToolError(f"{arguments.path} is not a text file.")
     if first == 1:
         text = text.removeprefix("\ufeff")  # A marker that some Windows programs add.
     text = text.replace("\r\n", "\n")
 
-    notes = []
     if cut:
         text = text[:LONG_LINE_CHARACTERS] + "\n"
         notes.append(

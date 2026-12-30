@@ -140,12 +140,47 @@ async def test_refuses_other_windows_names_for_env_files(project: Path) -> None:
 
 async def test_explains_files_it_cannot_read(project: Path) -> None:
     (project / "zeros.bin").write_bytes(b"\0\0\0")
-    (project / "half.txt").write_bytes("caf\u00e9".encode()[:-1])
 
     assert await refusal(project, "nope.txt") == "nope.txt does not exist."
     assert await refusal(project, "src") == "src is a folder, not a file."
     assert await refusal(project, "zeros.bin") == "zeros.bin is not a text file."
-    assert await refusal(project, "half.txt") == "half.txt is not a text file."
+
+
+@pytest.mark.parametrize(
+    ("content", "shown"),
+    [
+        # What `Set-Content` of PowerShell 5 writes.
+        ("caf\u00e9\r\nna\u00efve\r\n".encode("cp1252"), "caf\ufffd\nna\ufffdve\n"),
+        ("caf\u00e9".encode()[:-1], "caf\ufffd"),  # Ends halfway a character.
+    ],
+)
+async def test_shows_what_it_can_of_text_in_another_encoding(
+    project: Path, content: bytes, shown: str
+) -> None:
+    (project / "old.txt").write_bytes(content)
+
+    assert await read(project, "old.txt") == (
+        f"{shown}\n[This file is not valid UTF-8. Each \ufffd is a character that "
+        "could not be read.]"
+    )
+
+
+async def test_valid_utf_8_gets_no_note_about_its_encoding(project: Path) -> None:
+    (project / "a.txt").write_text("\ufffd is allowed\n", encoding="utf-8")
+
+    assert await read(project, "a.txt") == "\ufffd is allowed\n"
+
+
+async def test_refuses_files_of_which_little_can_be_read(project: Path) -> None:
+    russian = "\u041f\u0440\u0438\u0432\u0435\u0442, \u043c\u0438\u0440\n"
+    (project / "russian.txt").write_bytes(russian.encode("cp1251"))
+    (project / "unknown.bin").write_bytes(b"\1\0\2\nthis part is \xff text\n")
+
+    assert "not in UTF-8 or UTF-16" in await refusal(project, "russian.txt")
+    for part in ({}, {"offset": 2}):
+        assert await refusal(project, "unknown.bin", **part) == (
+            "unknown.bin is not a text file."
+        )
 
 
 async def test_says_what_a_file_is_whatever_its_name(project: Path) -> None:

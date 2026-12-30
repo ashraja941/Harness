@@ -349,6 +349,61 @@ async def test_run_waiting_loses_nothing_when_the_agent_is_busy() -> None:
     await run.aclose()
 
 
+async def test_closing_an_unread_run_frees_the_agent() -> None:
+    provider = FakeProvider([answer("Two.")])
+    agent = create_agent(provider)
+    unread = agent.run("first")
+    agent.cancel()
+
+    await unread.aclose()
+    second = agent.run("second")
+    await unread.aclose()  # Again, which must not free the agent from the second run.
+    with pytest.raises(RuntimeError, match="already working"):
+        agent.run("third")
+
+    assert [event async for event in unread] == []
+    # The cancel was for the run that was closed.
+    assert [event async for event in second][-1] == RunFinished(reason="done", turns=1)
+    assert agent.history == (UserMessage(content="second"), answer("Two."))
+
+
+async def test_closing_an_unread_run_puts_its_message_back_in_front() -> None:
+    agent = create_agent(FakeProvider([]))
+    agent.steer("a")
+    agent.follow_up("c")
+    agent.follow_up("d")
+
+    steering = agent.run_waiting()
+    assert steering is not None
+    agent.steer("b")  # Came later, so it stays behind the one that is put back.
+    await steering.aclose()
+    await steering.aclose()
+    assert agent.waiting == Waiting(steering=("a", "b"), follow_ups=("c", "d"))
+
+    agent.take_waiting()
+    agent.follow_up("c")
+    agent.follow_up("d")
+    follow_up = agent.run_waiting()
+    assert follow_up is not None
+    await follow_up.aclose()
+    assert agent.waiting == Waiting(follow_ups=("c", "d"))
+
+
+async def test_a_message_that_a_run_has_begun_with_is_not_put_back() -> None:
+    agent = create_agent(FakeProvider([]))
+    agent.steer("a")
+    events = agent.run_waiting()
+    assert events is not None
+
+    async for event in events:
+        if isinstance(event, MessageAdded):
+            break
+    await events.aclose()
+
+    assert agent.waiting == Waiting()
+    assert agent.history == (UserMessage(content="a"),)
+
+
 NOW = (Steer(text="now"), Interrupt())
 """What the terminal app sends for a message that cannot wait."""
 

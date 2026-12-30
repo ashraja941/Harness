@@ -8,6 +8,7 @@ from harness.agent.commands import Cancel, FollowUp, Interrupt, Steer, Waiting
 from harness.agent.events import AgentEvent, MessageAdded
 from harness.agent.loop import Additions, run_loop
 from harness.agent.retry import DEFAULT_RETRY, RetryPolicy
+from harness.agent.run_events import RunEvents
 from harness.agent.tools import Tool
 from harness.ai.messages import Message, UserMessage
 from harness.ai.provider import Effort, Provider
@@ -57,12 +58,17 @@ class Agent:
         """Every message so far. It only grows, through MessageAdded events."""
         return tuple(self._history)
 
-    def run(self, prompt: str) -> AsyncGenerator[AgentEvent, None]:
+    def run(self, prompt: str) -> RunEvents:
         """Work on a prompt until the agent stops, reporting everything it does.
 
         Read the events to the end: the work only moves forward as they are read. Until
-        they end, the agent is busy and refuses another run, even if none was read.
+        they end or are closed, the agent is busy and refuses another run, even if none
+        was read.
         """
+        return self._start(prompt)
+
+    def _start(self, prompt: str, waited_in: list[str] | None = None) -> RunEvents:
+        """Start a run. `waited_in` is the list that the prompt comes from, if any."""
         if self._running:
             raise RuntimeError("The agent is already working on a prompt")
 
@@ -70,18 +76,26 @@ class Agent:
         # to work before that.
         self._running = True
         self._stop = StopSignal()  # A new one, so an old cancel cannot stop it.
-        return self._work(prompt)
 
-    def run_waiting(self) -> AsyncGenerator[AgentEvent, None] | None:
+        async def undo() -> None:
+            self._running = False
+            if waited_in is not None:
+                waited_in.insert(0, prompt)
+
+        return RunEvents(self._work(prompt), if_unread=undo)
+
+    def run_waiting(self) -> RunEvents | None:
         """Start a run with the oldest waiting message, or return None if there is none.
 
         Call it after a run, for a message that came too late for it. Steering goes
-        before follow-ups, and the other messages keep waiting for their turn.
+        before follow-ups, and the other messages keep waiting for their turn. If the
+        events are closed before the first one is read, the message waits again.
         """
         messages = self._steering or self._follow_ups
         if not messages:
             return None
-        events = self.run(messages[0])  # Before removing it, because this can raise.
+        # Before removing it, because this can raise.
+        events = self._start(messages[0], waited_in=messages)
         messages.pop(0)
         return events
 

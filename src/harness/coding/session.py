@@ -8,13 +8,13 @@ This file only connects the parts. Each part has its own file.
 """
 
 import os
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Self
 
 from harness.agent.agent import Agent
 from harness.agent.commands import Waiting
-from harness.agent.events import AgentEvent
+from harness.agent.run_events import RunEvents
 from harness.agent.tools import Tool
 from harness.ai.messages import Message
 from harness.ai.provider import Provider
@@ -99,15 +99,15 @@ class CodingSession:
         """Every event so far, with its time. The application decides if it is saved."""
         return self._trace
 
-    def run(self, prompt: str) -> AsyncGenerator[AgentEvent, None]:
+    def run(self, prompt: str) -> RunEvents:
         """Work on a prompt until the agent stops, reporting everything it does.
 
         Read the events to the end: the work only moves forward as they are read. Until
-        they end, the session is busy and refuses another run.
+        they end or are closed, the session is busy and refuses another run.
         """
         return self._trace.watch(self._agent.run(prompt))
 
-    def run_waiting(self) -> AsyncGenerator[AgentEvent, None] | None:
+    def run_waiting(self) -> RunEvents | None:
         """Start a run with the oldest waiting message, or return None if there is none.
 
         A message can come too late for a run that is closing. To answer those too:
@@ -119,7 +119,8 @@ class CodingSession:
                 events = session.run_waiting()
 
         Steering goes before follow-ups. After a run that did not end as `done`, ask the
-        user first, or use `take_waiting`.
+        user first, or use `take_waiting`. If the events are closed before the first one
+        is read, the message waits again.
         """
         events = self._agent.run_waiting()
         return None if events is None else self._trace.watch(events)

@@ -137,7 +137,8 @@ not `user`, so a frontend can tell it from what the user typed.
 A cancel during a retry wait ends the wait, and no new request follows. A cancel after the whole final
 answer has arrived changes nothing, and the run ends as `done`. A cancel when nothing is
 running is ignored. A run counts as running from the call to `run`, so a cancel also works
-before the first event is read.
+before the first event is read. Closing the events before that ends the run too, as if it
+had never started, and a message that `run_waiting` took waits again.
 
 A cancel while tools run stops the one that is running and starts no more. Providers
 reject a history where a call has no result, so every call still gets one:

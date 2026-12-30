@@ -145,6 +145,25 @@ async def test_can_run_again_after_the_events_were_left_early(tmp_path: Path) ->
     assert events[-1] == RunFinished(reason="done", turns=1)
 
 
+async def test_can_run_again_after_an_unread_run_was_closed(tmp_path: Path) -> None:
+    provider = FakeProvider([reply(TextBlock(text="1"))])
+    session = CodingSession.create(tmp_path, provider=provider)
+
+    await session.run("never read").aclose()
+    session.steer("first")
+    waiting = session.run_waiting()
+    assert waiting is not None
+    await waiting.aclose()
+    assert session.waiting == Waiting(steering=("first",))
+    assert session.trace.records == []
+
+    events = session.run_waiting()
+    assert events is not None
+    seen = [event async for event in events]
+    assert seen[-1] == RunFinished(reason="done", turns=1)
+    assert [record.event for record in session.trace.records] == seen
+
+
 async def test_leaving_early_closes_the_connection_at_once(tmp_path: Path) -> None:
     closed: list[bool] = []
 

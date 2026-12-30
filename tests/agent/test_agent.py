@@ -313,3 +313,31 @@ async def test_a_message_sent_while_the_run_closes_goes_to_the_next_one() -> Non
 
     await finish(agent, "next")
     assert agent.history[-2:] == (UserMessage(content="late"), answer("Three."))
+
+
+async def test_run_waiting_takes_one_message_and_steering_first() -> None:
+    provider = FakeProvider([answer("One."), answer("Two.")])
+    agent = create_agent(provider)
+    agent.follow_up("b")
+    agent.steer("a")
+
+    events = agent.run_waiting()
+
+    assert events is not None
+    assert agent.waiting == Waiting(follow_ups=("b",))
+    assert [event async for event in events][-1] == RunFinished(reason="done", turns=2)
+    assert provider.requests[0].messages == (UserMessage(content="a"),)
+    assert provider.requests[1].messages[-1] == UserMessage(content="b")
+    assert agent.run_waiting() is None
+
+
+async def test_run_waiting_loses_nothing_when_the_agent_is_busy() -> None:
+    agent = create_agent(FakeProvider([]))
+    run = agent.run("go")
+    agent.steer("a")
+
+    with pytest.raises(RuntimeError, match="already working"):
+        agent.run_waiting()
+
+    assert agent.waiting == Waiting(steering=("a",))
+    await run.aclose()

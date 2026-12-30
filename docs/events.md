@@ -65,7 +65,8 @@ that the model is thinking.
 
 ```text
 ai  --ProviderEvent-->  agent loop  --AgentEvent-->  CodingSession  -->  frontend
-                        agent       <--run, cancel--  CodingSession  <--  frontend
+                        agent       <--run, steer,--  CodingSession  <--  frontend
+                                       cancel, ...
 ```
 
 Events go up and commands come down. A frontend calls the methods of `CodingSession`.
@@ -175,8 +176,10 @@ was cut off, or the last turn the limit allows.
 The owner is `Agent`, which keeps two lists. **Steering** messages all go in at the first
 chance. A **follow-up** goes in after a final answer, one at a time, and only when no
 steering waits. It is a new task, so the turn limit starts counting again, but the turn
-numbers go on. What is not taken stays in the lists. No event says what is waiting: it
-would be late, because events only come when the loop moves. Read `waiting` instead.
+numbers go on. What is not taken, such as a message that arrives while the run is closing,
+stays in the lists. `run_waiting` starts a run with it, and `take_waiting` takes it back.
+No event says what is waiting: it would be late, because events only come when the loop
+moves. Read `waiting` instead.
 
 ## A request that is retried
 

@@ -72,6 +72,19 @@ class Agent:
         self._cancel = asyncio.Event()  # A new flag, so an old cancel cannot stop it.
         return self._work(prompt)
 
+    def run_waiting(self) -> AsyncGenerator[AgentEvent, None] | None:
+        """Start a run with the oldest waiting message, or return None if there is none.
+
+        Call it after a run, for a message that came too late for it. Steering goes
+        before follow-ups, and the other messages keep waiting for their turn.
+        """
+        messages = self._steering or self._follow_ups
+        if not messages:
+            return None
+        events = self.run(messages[0])  # Before removing it, because this can raise.
+        messages.pop(0)
+        return events
+
     async def _work(self, prompt: str) -> AsyncGenerator[AgentEvent, None]:
         try:
             events = run_loop(

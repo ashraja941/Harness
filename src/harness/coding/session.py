@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Self
 
 from harness.agent.agent import Agent
+from harness.agent.commands import Waiting
 from harness.agent.events import AgentEvent
 from harness.agent.tools import Tool
 from harness.ai.messages import Message
@@ -105,6 +106,48 @@ class CodingSession:
         they end, the session is busy and refuses another run.
         """
         return self._trace.watch(self._agent.run(prompt))
+
+    def run_waiting(self) -> AsyncGenerator[AgentEvent, None] | None:
+        """Start a run with the oldest waiting message, or return None if there is none.
+
+        A message can come too late for a run that is closing. To answer those too:
+
+            events = session.run(prompt)
+            while events is not None:
+                async for event in events:
+                    ...
+                events = session.run_waiting()
+
+        Steering goes before follow-ups. After a run that did not end as `done`, ask the
+        user first, or use `take_waiting`.
+        """
+        events = self._agent.run_waiting()
+        return None if events is None else self._trace.watch(events)
+
+    def steer(self, text: str) -> None:
+        """Add a message before the next request, without interrupting anything.
+
+        It waits until the model has replied and its tools are done. If the run ends
+        first, or none is going, it stays in `waiting`.
+        """
+        self._agent.steer(text)
+
+    def follow_up(self, text: str) -> None:
+        """Go on with this message when the agent would otherwise stop.
+
+        It counts as a new task, with a turn limit of its own. If the run fails or is
+        cancelled, it stays in `waiting`.
+        """
+        self._agent.follow_up(text)
+
+    @property
+    def waiting(self) -> Waiting:
+        """The messages that no run has taken yet."""
+        return self._agent.waiting
+
+    def take_waiting(self) -> Waiting:
+        """Take back every waiting message, so that no run will use it."""
+        return self._agent.take_waiting()
 
     def cancel(self) -> None:
         """Stop the run that is going, if there is one.

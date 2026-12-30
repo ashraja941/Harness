@@ -34,8 +34,9 @@ for now, and the tools can only look: `read`, `find` and `search`.
 
 - **`uv run harness`** opens a conversation. Enter sends, Ctrl+J starts a new line, Escape
   stops the agent, and Ctrl+Q or `/exit` leaves. Ctrl+C stops the agent too, and leaves
-  when pressed twice. You can type while it works. `/settings` changes the settings. The
-  conversation is not saved.
+  when pressed twice. `/settings` changes the settings. The conversation is not saved.
+  While the agent works, Enter adds your message before its next request, and Tab keeps it
+  until the agent is done.
 - **`uv run harness "What does README.md say?"`** answers one question and prints every
   event. Ctrl+C stops it properly, and pressing it again quits at once.
 - **`uv run harness --demo`** runs a scripted conversation, with no key.

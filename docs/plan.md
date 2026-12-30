@@ -82,8 +82,7 @@ use it together.
 - **The key in `.env` is never copied into the environment,** because the commands that
   the agent runs would inherit it. Other lines in `.env` are ignored.
 - **Messages sent during a run belong in the agent layer,** as in Tau and Pi, because only
-  the loop knows when one can be added. The terminal app holds them until steering is
-  built.
+  the loop knows when one can be added.
 - **A test checks that imports only point down,** and that applications use only
   `CodingSession` and the plain data around it.
 
@@ -158,6 +157,8 @@ use it together.
 
 ### Terminal app
 
+- **During a run, Enter steers and Tab sends a follow-up.** Tau and Pi use Alt+Enter for
+  the second, but that is full screen in Windows Terminal.
 - **Textual,** because typing while the agent works was a must. Tau uses it too; Pi wrote
   its own library.
 - **It keeps no conversation.** The agent does, and the app draws its events.

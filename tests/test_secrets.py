@@ -26,7 +26,8 @@ type RunCommand = Callable[[str, Server], int]
 
 
 def leaky_headers(request: httpx.Request) -> dict[str, str]:
-    """Every header we were sent, sent straight back, plus the two we keep."""
+    """Every header we were sent, sent straight back, plus the two we keep and one with
+    the key in it."""
     return {
         **dict(request.headers),
         "x-request-id": "req_1",

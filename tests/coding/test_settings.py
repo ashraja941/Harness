@@ -42,11 +42,13 @@ def test_bad_values_are_refused(values: dict[str, object]) -> None:
 def test_the_schema_describes_every_setting() -> None:
     """A settings page builds its form from this, so nothing may be left blank."""
     schema = Settings.model_json_schema()
-    retry_schema = schema["$defs"]["RetryPolicy"]
+    groups = [group for group in schema["$defs"].values() if "properties" in group]
 
-    for properties in (schema["properties"], retry_schema["properties"]):
-        for name, field in properties.items():
+    assert len(groups) == 2  # retry and read
+    for group in (schema, *groups):
+        for name, field in group["properties"].items():
             assert field.get("description"), f"{name} has no description"
+    retry_schema = schema["$defs"]["RetryPolicy"]
     assert retry_schema["properties"]["max_retries"]["maximum"] == 10
 
 
@@ -182,3 +184,17 @@ def test_bad_values_are_named_and_change_nothing(tmp_path: Path) -> None:
 
     assert list(caught.value.problems) == ["retry.max_retries"]
     assert path.read_text() == '{"max_turns": 7}'
+
+
+def test_a_link_to_the_settings_file_stays_a_link(tmp_path: Path) -> None:
+    real = write(tmp_path, "{}")
+    link = tmp_path / "link.json"
+    try:
+        link.symlink_to(real)
+    except OSError:
+        pytest.skip("Normal Windows users may not create links to files")
+
+    save_settings(link, {"max_turns": 5})
+
+    assert link.is_symlink()
+    assert load_settings(real)[0].max_turns == 5

@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28.1",
     "pydantic>=2.13.4",
+    # Fixed, and only changed on purpose: it is not from the author of ripgrep.
     "ripgrep-bin==16.0.0",
     "textual>=8.2.8",
 ]
@@ -45,7 +46,7 @@ extend-select = [
 
 [tool.ruff.lint.mccabe]
 # The most complex function today. Lower it when that one gets simpler.
-max-complexity = 17
+max-complexity = 16
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "httpx".msg = "Only ai/providers/ talks to a provider. Use Provider.stream."
@@ -55,6 +56,7 @@ max-complexity = 17
 "typing.Any".msg = "It switches type checks off. Use the real type, or object."
 
 [tool.ruff.lint.per-file-ignores]
+# Tests answer in place of a provider, and look into JSON that they made themselves.
 "tests/*" = ["TID251"]
 "src/harness/cli.py" = ["T20"]
 "src/harness/frontends/print_events.py" = ["T20"]
@@ -72,7 +74,9 @@ enable_error_code = [
     # Every case of a `match` must be handled, or skipped on purpose with `case _`.
     "exhaustive-match",
     # A method that replaces one of its base class says so with @override.
-    "explicit-override", "mutable-override",
+    "explicit-override",
+    # A subclass may not narrow the type of an attribute that can be changed.
+    "mutable-override",
     # Conditions that are always true, and names that may have no value yet.
     "truthy-bool", "truthy-iterable", "redundant-expr", "possibly-undefined",
     "ignore-without-code", "deprecated",

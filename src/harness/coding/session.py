@@ -1,10 +1,8 @@
 """The coding agent for one folder, and everything an application needs to use it.
 
-    session = CodingSession.create(Path.cwd())
-    async for event in session.run("What does this project do?"):
-        ...
-
-This file only connects the parts. Each part has its own file.
+session = CodingSession.create(Path.cwd())
+async for event in session.run("What does this project do?"):
+    ...
 """
 
 import os
@@ -119,8 +117,8 @@ class CodingSession:
                 events = session.run_waiting()
 
         Steering goes before follow-ups. After a run that did not end as `done`, ask the
-        user first, or use `take_waiting`. If the events are closed before the first one
-        is read, the message waits again.
+        user first, or use `take_waiting`. If the events are closed before the message
+        is added, it waits again.
         """
         events = self._agent.run_waiting()
         return None if events is None else self._trace.watch(events)
@@ -136,8 +134,9 @@ class CodingSession:
     def follow_up(self, text: str) -> None:
         """Go on with this message when the agent would otherwise stop.
 
-        It counts as a new task, with a turn limit of its own. If the run fails or is
-        cancelled, it stays in `waiting`.
+        It counts as a new task, with a turn limit of its own. It stays in `waiting` if
+        the run ends without taking it: after a failure, a cancel, a reply that was cut
+        off, or the last turn it may take.
         """
         self._agent.follow_up(text)
 
@@ -154,15 +153,17 @@ class CodingSession:
         """Stop the run that is going, if there is one.
 
         This returns at once. Keep reading the events: the run still closes everything
-        it started, and ends with the reason `cancelled`.
+        it started, and ends with the reason `cancelled`, or `done` if the final answer
+        was already complete.
         """
         self._agent.cancel()
 
     def interrupt(self) -> None:
         """Stop the current reply or tool, and go on with the steering messages now.
 
-        Like `cancel`, but the run does not end. It does nothing without steering that
-        waits, or without a run. What a stopped tool already did is not undone.
+        Like `cancel`, but the run goes on, unless this was the last turn that
+        `max_turns` allows or the steering was taken back. It does nothing without
+        steering that waits, or without a run. What a stopped tool did is not undone.
         """
         self._agent.interrupt()
 
@@ -171,7 +172,8 @@ def _find_key(folder: Path) -> str:
     """The API key from the environment, or else from `.env` in the folder.
 
     The key from `.env` is not copied into the environment, because every program that
-    a tool starts would get it too.
+    a tool starts would get it too. An empty variable counts as set, on purpose: that
+    switches the key in `.env` off.
     """
     key = os.environ.get(KEY_NAME)
     if key is None:

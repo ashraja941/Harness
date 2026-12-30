@@ -90,7 +90,8 @@ def save_settings(path: Path, changes: Mapping[str, object]) -> None:
         if value is not None:
             _set_value(data, name, get_value(checked, name))
 
-    # Write another file and then swap them, so a crash cannot leave half a file.
+    # Write another file and then swap them, so a crash cannot leave half a file. If the
+    # path is a link, resolve() gives the file it leads to, so the link stays a link.
     path = path.resolve()
     temporary = path.with_name(path.name + ".tmp")
     try:
@@ -110,9 +111,10 @@ def get_value(data: Mapping[str, object], name: str) -> object:
 
 
 def apply_overrides(settings: Settings, overrides: Mapping[str, object]) -> Settings:
-    """Replace some settings, such as from flags, checking them like the file.
+    """Replace some settings, such as from flags. Raises SettingsError for a bad value.
 
-    A value of None means it was not given, so the setting keeps its value.
+    A value of None means it was not given, so the setting keeps its value. Unlike in
+    the file, an unknown name is an error. Names with dots do not work here.
     """
     values: dict[str, object] = settings.model_dump()
     values |= {name: value for name, value in overrides.items() if value is not None}

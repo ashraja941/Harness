@@ -223,8 +223,13 @@ def _to_input_items(message: Message) -> list[JsonValue]:
     # Only our own provider_data can be sent back. Reasoning from another provider
     # is dropped, because OpenAI could not read it.
     ours = message.provider == PROVIDER_NAME
+    content = list(message.content)
+    # A reply that was cut off can end with reasoning. OpenAI expects what the reasoning
+    # led to right after it, and could refuse the whole history without that.
+    while content and isinstance(content[-1], ReasoningBlock):
+        content.pop()
     items: list[JsonValue] = []
-    for block in message.content:
+    for block in content:
         if isinstance(block, ReasoningBlock):
             if ours and block.provider_data is not None:
                 items.append(block.provider_data)
@@ -359,6 +364,9 @@ class StreamReader:
         """The event that opened each item still open, by OpenAI's item id."""
         self._call_ids: dict[str, str] = {}
         """Function calls have two ids. We use `call_id`; deltas only give `item_id`."""
+        self._bad_call: ResponseFailed | None = None
+        """Set if a call's arguments are not valid. That is only a failure if the reply
+        was not cut off, which OpenAI says at the end."""
         self.finished = False
 
     def read(self, data: JsonValue) -> list[ProviderEvent]:
@@ -422,60 +430,26 @@ class StreamReader:
     def _finish_item(
         self, item: _Item, raw_item: dict[str, JsonValue]
     ) -> list[ProviderEvent]:
+        # Before closing the item, because this can raise. Then it is still open, and
+        # `close_open_blocks` sends its ending.
+        block = _create_block(item, raw_item)
         started = self._open.pop(item.id, None)
         ending: list[ProviderEvent] = [create_ending(started)] if started else []
-        match item:
-            case _ReasoningItem():
-                text = "\n\n".join(part.text for part in item.summary)
-                # The whole item, encrypted reasoning included, goes back unchanged.
-                self._blocks.append(ReasoningBlock(text=text, provider_data=raw_item))
-            case _MessageItem():
-                refusals = [
-                    _RefusalPart.model_validate(part).refusal
-                    for part in item.content
-                    if part.get("type") == "refusal"
-                ]
-                if refusals:
-                    # Not an answer, so a script must be able to tell the difference.
-                    return ending + self._fail(
-                        _failure(
-                            "refused",
-                            f"OpenAI: the model refused. {' '.join(refusals)}",
-                            retryable=False,
-                        )
-                    )
-                text = "".join(
-                    _TextPart.model_validate(part).text
-                    for part in item.content
-                    if part.get("type") == "output_text"
-                )
-                self._blocks.append(
-                    TextBlock(
-                        text=text,
-                        provider_data={"phase": item.phase} if item.phase else None,
-                    )
-                )
-            case _FunctionCallItem():
-                try:
-                    arguments = _load_json(item.arguments)
-                except json.JSONDecodeError:
-                    arguments = None
-                if not isinstance(arguments, dict):
-                    # The loop could not run this call, so the response is no use.
-                    return ending + self._fail(
-                        _failure(
-                            "unknown",
-                            f"OpenAI: the {item.name} call's arguments are not "
-                            "a JSON object.",
-                            retryable=True,
-                        )
-                    )
-                self._blocks.append(
-                    ToolCallBlock(id=item.call_id, name=item.name, arguments=arguments)
-                )
+        if not isinstance(block, ResponseFailed):
+            self._blocks.append(block)
+        elif isinstance(item, _FunctionCallItem):
+            self._bad_call = block
+        else:
+            return ending + self._fail(block)
         return ending
 
     def _finish_response(self, response: _Response) -> list[ProviderEvent]:
+        details = response.incomplete_details
+        reason = details.reason if details else None
+        cut_off = response.status == "incomplete" and reason == "max_output_tokens"
+        if self._bad_call is not None and not cut_off:
+            return self._fail(self._bad_call)
+
         self.finished = True
         events = self.close_open_blocks()
         message = AssistantMessage(
@@ -483,18 +457,16 @@ class StreamReader:
         )
 
         stop_reason: StopReason
-        if response.status == "incomplete":
-            details = response.incomplete_details
-            reason = details.reason if details else None
-            if reason != "max_output_tokens":
-                return events + [
-                    _failure(
-                        "refused",
-                        f"OpenAI stopped the response early: {reason}.",
-                        retryable=False,
-                    )
-                ]
+        if cut_off:
             stop_reason = "max_tokens"
+        elif response.status == "incomplete":
+            return events + [
+                _failure(
+                    "refused",
+                    f"OpenAI stopped the response early: {reason}.",
+                    retryable=False,
+                )
+            ]
         else:
             stop_reason = "tool_calls" if message.tool_calls else "done"
 
@@ -523,6 +495,53 @@ def _read_item(item: dict[str, JsonValue]) -> _Item | None:
             return _FunctionCallItem.model_validate(item)
         case _:
             return None
+
+
+def _create_block(
+    item: _Item, raw_item: dict[str, JsonValue]
+) -> AssistantBlock | ResponseFailed:
+    """One finished item as a part of our message, or why it is of no use.
+
+    Raises ValidationError if its content does not look as it should.
+    """
+    match item:
+        case _ReasoningItem():
+            text = "\n\n".join(part.text for part in item.summary)
+            # The whole item, encrypted reasoning included, goes back unchanged.
+            return ReasoningBlock(text=text, provider_data=raw_item)
+        case _MessageItem():
+            refusals = [
+                _RefusalPart.model_validate(part).refusal
+                for part in item.content
+                if part.get("type") == "refusal"
+            ]
+            if refusals:
+                # Not an answer, so a script must be able to tell the difference.
+                return _failure(
+                    "refused",
+                    f"OpenAI: the model refused. {' '.join(refusals)}",
+                    retryable=False,
+                )
+            text = "".join(
+                _TextPart.model_validate(part).text
+                for part in item.content
+                if part.get("type") == "output_text"
+            )
+            return TextBlock(
+                text=text, provider_data={"phase": item.phase} if item.phase else None
+            )
+        case _FunctionCallItem():
+            try:
+                arguments = _load_json(item.arguments)
+            except json.JSONDecodeError:
+                arguments = None
+            if not isinstance(arguments, dict):
+                return _failure(
+                    "unknown",
+                    f"OpenAI: the {item.name} call's arguments are not a JSON object.",
+                    retryable=True,
+                )
+            return ToolCallBlock(id=item.call_id, name=item.name, arguments=arguments)
 
 
 def _read_usage(usage: _Usage | None) -> Usage | None:

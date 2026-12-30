@@ -137,6 +137,18 @@ def test_another_providers_data_is_not_sent() -> None:
     ]
 
 
+def test_reasoning_that_led_to_nothing_is_not_sent() -> None:
+    reasoning = ReasoningBlock(text="Hmm.", provider_data=REASONING_ITEM)
+    text = TextBlock(text="Let me look.")
+    for content, sent in (((reasoning,), 0), ((reasoning, text, reasoning), 2)):
+        cut_off = AssistantMessage(provider="openai", model="gpt-test", content=content)
+        request = REQUEST.model_copy(update={"messages": (cut_off,)})
+
+        items = create_request_body(request)["input"]
+        assert isinstance(items, list) and len(items) == sent
+        assert items[-1:] != [REASONING_ITEM]
+
+
 # Reading the stream
 
 
@@ -376,13 +388,58 @@ async def test_arguments_that_are_not_json_fail_the_response() -> None:
                 "name": "read",
                 "arguments": '{"path": ',
             },
-        }
+        },
+        {"type": "response.completed", "response": {"status": "completed"}},
     )
 
     [event] = await collect(create_provider(streaming(body)))
 
     assert isinstance(event, ResponseFailed)
     assert "not a JSON object" in event.error.message
+
+
+async def test_a_reply_cut_off_inside_a_call_is_max_tokens() -> None:
+    call: dict[str, JsonValue] = {
+        "type": "function_call",
+        "id": "fc_1",
+        "call_id": "call_1",
+        "name": "read",
+        "arguments": '{"path": ',
+    }
+    body = sse(
+        {"type": "response.output_item.done", "item": REASONING_ITEM},
+        {"type": "response.output_item.added", "item": call},
+        {"type": "response.output_item.done", "item": call},
+        {
+            "type": "response.incomplete",
+            "response": {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+            },
+        },
+    )
+
+    started, finished, last = await collect(create_provider(streaming(body)))
+
+    assert started == ToolCallWritingStarted(id="call_1", name="read")
+    assert finished == ToolCallWritingFinished(id="call_1")
+    assert isinstance(last, ResponseFinished)
+    assert last.stop_reason == "max_tokens"
+    assert last.message.tool_calls == ()
+
+
+async def test_a_message_with_the_wrong_shape_is_still_finished() -> None:
+    item: dict[str, JsonValue] = {"type": "message", "id": "msg_1", "content": []}
+    broken: JsonValue = {"type": "output_text"}
+    body = sse(
+        {"type": "response.output_item.added", "item": item},
+        {"type": "response.output_item.done", "item": item | {"content": [broken]}},
+    )
+
+    started, finished, failure = await collect(create_provider(streaming(body)))
+
+    assert (started, finished) == (TextStarted(), TextFinished())
+    assert isinstance(failure, ResponseFailed)
 
 
 @pytest.mark.parametrize(
@@ -465,7 +522,7 @@ async def test_half_a_character_is_replaced() -> None:
     assert call.arguments == {"path": "? and 😀"}
 
 
-# Errors before the stream starts
+# Errors before the stream starts, and the same ones inside it
 
 
 def error_reply(

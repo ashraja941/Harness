@@ -130,7 +130,7 @@ class ResponseFinished(DataModel):
     """None if the provider did not report it."""
     request_id: str | None = None
     """The provider's id for this request, which its support asks for. None if it did
-    not send one, for example when the connection failed."""
+    not send one."""
     processing_seconds: float | None = None
     """How long the provider says it worked on the request. Compared with the time we
     measured, it shows how much was spent on the way there and back."""

@@ -86,7 +86,8 @@ class AssistantMessage(DataModel):
 
     @property
     def tool_calls(self) -> tuple[ToolCallBlock, ...]:
-        """The tools the model wants to run. Empty means it has finished."""
+        """The tools the model wants to run. Empty means it has finished, unless the
+        message is incomplete."""
         return tuple(b for b in self.content if isinstance(b, ToolCallBlock))
 
 

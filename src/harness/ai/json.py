@@ -13,7 +13,8 @@ from pydantic import JsonValue, ValidationError
 
 
 def parse_json(text: str | bytes) -> JsonValue:
-    """Raises json.JSONDecodeError if it is not JSON."""
+    """Raises ValueError if it is not JSON: JSONDecodeError, or UnicodeDecodeError for
+    bytes that are not text."""
     value: JsonValue = json.loads(text)  # noqa: TID251 - the one place for it
     return value
 

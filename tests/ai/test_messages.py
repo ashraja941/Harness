@@ -64,4 +64,4 @@ def test_messages_cannot_be_changed() -> None:
     message = UserMessage(content="hi")
 
     with pytest.raises(ValidationError):
-        message.content = "changed"  # type: ignore[misc]
+        message.content = "changed"  # type: ignore[misc]  # what we test

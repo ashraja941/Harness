@@ -8,6 +8,7 @@ from pydantic import ConfigDict, Field
 
 from harness.agent.tools import Tool, ToolError, create_tool
 from harness.ai.base import DataModel
+from harness.coding.tools.file_types import LONGEST_START, recognize
 from harness.coding.tools.paths import find_allowed_path
 
 # The most that one call returns, whichever comes first.
@@ -16,6 +17,12 @@ MAX_BYTES = 50 * 1024
 
 # How much to show of a line that is longer than MAX_BYTES.
 LONG_LINE_CHARACTERS = 2000
+
+# UTF-16 has to be converted as a whole, so it must fit in memory.
+MAX_UTF16_BYTES = 10 * 1024 * 1024
+
+# With a larger part of unreadable characters than this, the rest is no use either.
+MOST_UNREADABLE = 0.3
 
 
 class ReadOptions(DataModel):
@@ -74,11 +81,37 @@ def _read_text(folder: Path, arguments: ReadArguments, options: ReadOptions) -> 
         if not path.is_file():
             raise ToolError(f"{requested} does not exist.")
         with path.open("rb") as file:
+            start = file.read(LONGEST_START)
+            if kind := recognize(start):
+                raise ToolError(f"{requested} is {kind}")
+            file.seek(0)
+            if start.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+                return _read_part(_utf16_to_utf8(file, requested), arguments, options)
+            if b"\0" in start:  # Also when a later part is asked for.
+                raise ToolError(f"{requested} is not a text file.")
             return _read_part(file, arguments, options)
-    except UnicodeDecodeError as error:
-        raise ToolError(f"{requested} is not a text file.") from error
     except OSError as error:
         raise ToolError(f"Could not read {requested}: {error.strerror}.") from error
+
+
+def _utf16_to_utf8(file: BinaryIO, name: str) -> BinaryIO:
+    """Convert a file that starts with the UTF-16 marker, as PowerShell 5 writes them.
+
+    Not line by line: the byte of a line break also occurs inside other characters.
+    """
+    content = file.read(MAX_UTF16_BYTES + 1)
+    if len(content) > MAX_UTF16_BYTES:
+        raise ToolError(
+            f"{name} is UTF-16 text, and too large to convert. The limit is "
+            f"{MAX_UTF16_BYTES // 1024 // 1024} MB."
+        )
+    try:
+        return io.BytesIO(content.decode("utf-16").encode())
+    except UnicodeDecodeError as error:
+        raise ToolError(
+            f"{name} starts as UTF-16 text, but is damaged at byte {error.start}: "
+            f"{error.reason}."
+        ) from error
 
 
 def _read_part(file: BinaryIO, arguments: ReadArguments, options: ReadOptions) -> str:
@@ -96,17 +129,29 @@ def _read_part(file: BinaryIO, arguments: ReadArguments, options: ReadOptions) -
     if not lines and first > 1:
         raise _past_the_end(arguments, last)
 
-    # A cut line can end halfway a character. This decoder leaves that character out.
-    text = codecs.getincrementaldecoder("utf-8")().decode(
-        b"".join(lines), final=not cut
-    )
+    notes = []
+    content = b"".join(lines)
+    try:
+        # A cut line can end halfway a character. This decoder leaves that one out.
+        text = codecs.getincrementaldecoder("utf-8")().decode(content, final=not cut)
+    except UnicodeDecodeError:
+        # Such as Windows-1252. Guessing the encoding could show wrong characters, and
+        # nobody would notice.
+        text = content.decode(errors="replace")
+        if text.count("\ufffd") > MOST_UNREADABLE * len(text):
+            raise ToolError(
+                f"{arguments.path} is not a text file, or not in UTF-8 or UTF-16."
+            ) from None
+        notes.append(
+            "[This file is not valid UTF-8. Each \ufffd is a character that could "
+            "not be read.]"
+        )
     if "\0" in text:
         raise ToolError(f"{arguments.path} is not a text file.")
     if first == 1:
         text = text.removeprefix("\ufeff")  # A marker that some Windows programs add.
     text = text.replace("\r\n", "\n")
 
-    notes = []
     if cut:
         text = text[:LONG_LINE_CHARACTERS] + "\n"
         notes.append(

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+import harness.coding.tools.read
 from harness.agent.tools import ToolError
 from harness.coding.tools.read import (
     LONG_LINE_CHARACTERS,
@@ -52,10 +53,57 @@ async def test_windows_files_look_the_same_as_others(project: Path) -> None:
     assert await read(project, "windows.txt") == "one\ntwo\n"
 
 
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+async def test_reads_utf_16_like_any_other_text(project: Path, encoding: str) -> None:
+    # The byte of a line break is also inside U+0A0A and U+0D0A, which are letters.
+    text = "\ufeffcaf\u00e9\r\n\u0a0a\u0d0a\r\n\U0001f600\r\n"
+    (project / "utf16.txt").write_bytes(text.encode(encoding))
+
+    assert await read(project, "utf16.txt") == "caf\u00e9\n\u0a0a\u0d0a\n\U0001f600\n"
+    assert await read(project, "utf16.txt", offset=2, limit=1) == (
+        "\u0a0a\u0d0a\n\n[Lines 2-2 of 3. Continue with offset=3.]"
+    )
+
+
+async def test_reads_a_long_utf_16_file_in_parts(project: Path) -> None:
+    lines = [f"line {number}\n" for number in range(1, MAX_LINES + 3)]
+    (project / "utf16.txt").write_text("".join(lines), encoding="utf-16")
+
+    first = await read(project, "utf16.txt")
+    rest = await read(project, "utf16.txt", offset=MAX_LINES + 1)
+
+    assert first.startswith("".join(lines[:MAX_LINES]) + "\n[")
+    assert rest == "".join(lines[MAX_LINES:])
+
+
+async def test_refuses_utf_16_that_it_cannot_convert(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    whole = "text".encode("utf-16")
+    (project / "half.txt").write_bytes(whole + b"a")
+    # Half of a character that needs two pairs of bytes.
+    (project / "pair.txt").write_bytes(b"\xff\xfe\x00\xd8a\x00")
+    (project / "large.txt").write_bytes(whole + "s".encode("utf-16-le"))
+    (project / "fits.txt").write_bytes(whole)
+    # The marker of UTF-32 begins with the one of UTF-16.
+    (project / "utf32.txt").write_bytes("text".encode("utf-32"))
+    monkeypatch.setattr(harness.coding.tools.read, "MAX_UTF16_BYTES", len(whole))
+
+    assert "too large" in await refusal(project, "large.txt")
+    assert await read(project, "fits.txt") == "text"
+
+    monkeypatch.undo()
+    assert "damaged at byte 10" in await refusal(project, "half.txt")
+    assert "damaged at byte 2" in await refusal(project, "pair.txt")
+    assert await refusal(project, "utf32.txt") == "utf32.txt is not a text file."
+
+
 async def test_says_when_a_file_is_empty(project: Path) -> None:
     (project / "empty.txt").touch()
+    (project / "only_marker.txt").write_bytes(b"\xff\xfe")
 
     assert await read(project, "empty.txt") == "(The file is empty.)"
+    assert await read(project, "only_marker.txt") == "(The file is empty.)"
 
 
 async def test_refuses_paths_outside_the_project(project: Path) -> None:
@@ -91,15 +139,62 @@ async def test_refuses_other_windows_names_for_env_files(project: Path) -> None:
 
 
 async def test_explains_files_it_cannot_read(project: Path) -> None:
-    (project / "image.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff")
     (project / "zeros.bin").write_bytes(b"\0\0\0")
-    (project / "half.txt").write_bytes("caf\u00e9".encode()[:-1])
 
     assert await refusal(project, "nope.txt") == "nope.txt does not exist."
     assert await refusal(project, "src") == "src is a folder, not a file."
-    assert await refusal(project, "image.png") == "image.png is not a text file."
     assert await refusal(project, "zeros.bin") == "zeros.bin is not a text file."
-    assert await refusal(project, "half.txt") == "half.txt is not a text file."
+
+
+@pytest.mark.parametrize(
+    ("content", "shown"),
+    [
+        # What `Set-Content` of PowerShell 5 writes.
+        ("caf\u00e9\r\nna\u00efve\r\n".encode("cp1252"), "caf\ufffd\nna\ufffdve\n"),
+        ("caf\u00e9".encode()[:-1], "caf\ufffd"),  # Ends halfway a character.
+    ],
+)
+async def test_shows_what_it_can_of_text_in_another_encoding(
+    project: Path, content: bytes, shown: str
+) -> None:
+    (project / "old.txt").write_bytes(content)
+
+    assert await read(project, "old.txt") == (
+        f"{shown}\n[This file is not valid UTF-8. Each \ufffd is a character that "
+        "could not be read.]"
+    )
+
+
+async def test_valid_utf_8_gets_no_note_about_its_encoding(project: Path) -> None:
+    (project / "a.txt").write_text("\ufffd is allowed\n", encoding="utf-8")
+
+    assert await read(project, "a.txt") == "\ufffd is allowed\n"
+
+
+async def test_refuses_files_of_which_little_can_be_read(project: Path) -> None:
+    russian = "\u041f\u0440\u0438\u0432\u0435\u0442, \u043c\u0438\u0440\n"
+    (project / "russian.txt").write_bytes(russian.encode("cp1251"))
+    (project / "unknown.bin").write_bytes(b"\1\0\2\nthis part is \xff text\n")
+
+    assert "not in UTF-8 or UTF-16" in await refusal(project, "russian.txt")
+    for part in ({}, {"offset": 2}):
+        assert await refusal(project, "unknown.bin", **part) == (
+            "unknown.bin is not a text file."
+        )
+
+
+async def test_says_what_a_file_is_whatever_its_name(project: Path) -> None:
+    (project / "notes.txt").write_bytes(b"\x89PNG\r\n\x1a\n\x00\xff")
+    # A PDF can begin with a lot of plain text, so it must not be shown as text.
+    (project / "report.md").write_bytes(b"%PDF-1.7\nplain text\n")
+
+    assert await refusal(project, "notes.txt") == (
+        "notes.txt is a PNG image. Images cannot be shown yet."
+    )
+    for part in ({}, {"offset": 2}):
+        assert await refusal(project, "report.md", **part) == (
+            "report.md is a PDF document. This tool only reads text."
+        )
 
 
 async def test_reads_part_of_a_file(project: Path) -> None:

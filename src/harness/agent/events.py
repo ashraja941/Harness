@@ -2,7 +2,7 @@
 
 There are three levels, each inside the one before:
 
-    Run       everything that happens after one prompt
+    Run       everything from one prompt until the agent stops
     Turn      one model reply, plus the tools it asked for
     Request   only the part where the model is responding
 

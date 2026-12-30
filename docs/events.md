@@ -7,12 +7,13 @@ streaming ones come from `src/harness/ai/events.py`.
 
 | Level | Means | Events |
 |---|---|---|
-| **Run** | Everything after one prompt | `RunStarted` / `RunFinished` |
+| **Run** | Everything from one prompt until the agent stops | `RunStarted` / `RunFinished` |
 | **Turn** | One model reply, plus the tools it asked for | `TurnStarted` / `TurnFinished` |
 | **Request** | Only the part where the model is responding | `RequestStarted` / `RequestFinished` |
 
-A run takes as many turns as the model needs. The first turn in which it asks for no
-tools is the last one, and the text in that turn is the final answer.
+A run takes as many turns as the model needs. A turn in which it asks for no tools is the
+last one, and the text in that turn is the final answer, unless
+[a message is added](#a-message-added-during-a-run) after it.
 
 A turn usually has one request. When a request fails in a way that could work next
 time, the loop sends it again in the same turn, with `RetryWaiting` in between. See
@@ -153,6 +154,22 @@ reject a history where a call has no result, so every call still gets one:
 We stop waiting for a tool, but only the tool can stop its own work. `read` uses a
 thread, which cannot be stopped, so it finishes unseen. `find` and `search` stop the
 program they started.
+
+## A message added during a run
+
+Between two turns, the loop asks its owner if there is something to add. Every tool call
+has its result by then, so providers accept a new message. It comes after `TurnFinished`
+and before the next `TurnStarted`:
+
+```text
+├─ TurnFinished                      number=1
+├─ MessageAdded                      UserMessage: "Check the tests too"
+├─ TurnStarted                       number=2
+```
+
+The loop also asks after the final answer. With a message to add, the run goes on instead
+of ending. It does not ask when no turn can follow: after a cancel, a failure, a reply that
+was cut off, or the last turn the limit allows.
 
 ## A request that is retried
 

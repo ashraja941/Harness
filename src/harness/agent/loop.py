@@ -9,6 +9,7 @@ import logging
 import random
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import aclosing
+from dataclasses import dataclass
 
 from harness.agent.cancel import until_cancelled, wait_unless_cancelled
 from harness.agent.events import (
@@ -62,6 +63,24 @@ CANCEL_NOTE = UserMessage(content="[The user stopped this run.]", source="harnes
 """Ends a cancelled run in the history, so the model knows why the work stopped."""
 
 
+@dataclass(frozen=True)
+class Additions:
+    """What to add to the conversation between two turns."""
+
+    messages: Sequence[UserMessage] = ()
+    restart_turn_count: bool = False
+    """True for a new task, which gets `max_turns` turns of its own."""
+
+
+type BetweenTurns = Callable[[bool], Additions]
+"""Asked after a turn what to add before the next one. The argument is True if the model
+has given its final answer, so the run ends unless there is a message to add."""
+
+
+def add_nothing(ending: bool) -> Additions:
+    return Additions()
+
+
 async def run_loop(
     *,
     provider: Provider,
@@ -76,11 +95,15 @@ async def run_loop(
     retry: RetryPolicy = DEFAULT_RETRY,
     sleep: Sleep = asyncio.sleep,
     cancel: asyncio.Event | None = None,
+    between_turns: BetweenTurns = add_nothing,
 ) -> AsyncGenerator[AgentEvent, None]:
-    """Do one run: everything that happens after one prompt.
+    """Do one run: everything from one prompt until the agent stops.
 
     `history` is not changed. Each new message is reported with MessageAdded, and the
     caller adds it to the history it owns. Setting `cancel` stops the run early.
+
+    `between_turns` is only asked when another turn can follow: not after a cancel, a
+    failure, a reply that was cut off, or the last turn that `max_turns` allows.
     """
     if max_turns < 1:
         raise ValueError("max_turns must be at least 1")
@@ -95,7 +118,11 @@ async def run_loop(
     messages.append(user_message)
     yield MessageAdded(message=user_message)
 
-    for turn in range(1, max_turns + 1):
+    turn = 0
+    turns_left = max_turns
+    while True:
+        turn += 1
+        turns_left -= 1
         yield TurnStarted(number=turn)
         request = ModelRequest(
             model=model,
@@ -105,25 +132,41 @@ async def run_loop(
             effort=effort,
             max_output_tokens=max_output_tokens,
         )
-        stop: RunFinished | None = None
+        ending: RunFinished | None = None
         events = _take_turn(
             turn, provider, request, tools_by_name, retry, sleep, cancel
         )
         async with aclosing(events):
             async for event in events:
                 if isinstance(event, RunFinished):
-                    stop = event
+                    ending = event
                     continue
                 if isinstance(event, MessageAdded):
                     messages.append(event.message)
                 yield event
         # The only place a turn ends, so every way out of one closes it.
         yield TurnFinished(number=turn)
-        if stop is not None:
-            yield stop
+
+        if ending is not None and ending.reason != "done":
+            yield ending
+            return
+        if turns_left == 0:
+            yield ending or RunFinished(reason="turn_limit", turns=turn)
             return
 
-    yield RunFinished(reason="turn_limit", turns=max_turns)
+        # Between two turns every tool call has its result, so messages can be added.
+        additions = Additions()
+        if not cancel.is_set():
+            additions = between_turns(ending is not None)
+        for message in additions.messages:
+            messages.append(message)
+            yield MessageAdded(message=message)
+        if additions.restart_turn_count:
+            turns_left = max_turns
+
+        if ending is not None and not additions.messages:
+            yield ending
+            return
 
 
 async def _take_turn(

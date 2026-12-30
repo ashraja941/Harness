@@ -13,8 +13,16 @@ from harness.agent.events import (
     RunFinished,
     ToolFinished,
     ToolStarted,
+    TurnFinished,
+    TurnStarted,
 )
-from harness.agent.loop import CANCEL_NOTE, run_loop
+from harness.agent.loop import (
+    CANCEL_NOTE,
+    Additions,
+    BetweenTurns,
+    add_nothing,
+    run_loop,
+)
 from harness.agent.retry import (
     DEFAULT_RETRY,
     LARGEST_JITTER,
@@ -28,6 +36,7 @@ from harness.ai.events import (
     ReasoningDelta,
     ResponseFailed,
     ResponseFinished,
+    ResponseOutcome,
     TextDelta,
     TextFinished,
     TextStarted,
@@ -447,6 +456,7 @@ async def run_and_cancel(
     when: Callable[[AgentEvent], bool],
     later: bool = False,
     tools: Sequence[Tool] = TOOLS,
+    between_turns: BetweenTurns = add_nothing,
 ) -> list[AgentEvent]:
     """Cancel once an event matches: while it is handled, or `later`, when the loop is
     already waiting for something else."""
@@ -462,6 +472,7 @@ async def run_and_cancel(
             prompt=PROMPT.content,
             retry=RetryPolicy(first_wait_seconds=60, longest_wait_seconds=60),
             cancel=cancel,
+            between_turns=between_turns,
         ):
             events.append(event)
             if when(event):
@@ -610,4 +621,115 @@ async def test_cancel_after_the_whole_answer_changes_nothing() -> None:
     )
 
     assert added(events) == [PROMPT, ANSWER]
+    assert events[-1] == RunFinished(reason="done", turns=1)
+
+
+ALSO = UserMessage(content="Check the tests too")
+TOO = UserMessage(content="And the docs")
+
+
+class Adding:
+    """Gives out one item each time it is asked, and remembers how it was asked."""
+
+    def __init__(self, *items: Additions) -> None:
+        self._items = list(items)
+        self.asked: list[bool] = []
+
+    def __call__(self, ending: bool) -> Additions:
+        self.asked.append(ending)
+        return self._items.pop(0) if self._items else Additions()
+
+
+async def run_and_add(
+    provider: Provider, adding: Adding, max_turns: int = 50
+) -> list[AgentEvent]:
+    events = [
+        event
+        async for event in run_loop(
+            provider=provider,
+            model="fake",
+            system="Be helpful.",
+            tools=TOOLS,
+            history=(),
+            prompt=PROMPT.content,
+            max_turns=max_turns,
+            between_turns=adding,
+        )
+    ]
+    assert_everything_is_closed(events)
+    return events
+
+
+async def test_messages_are_added_between_the_results_and_the_next_request() -> None:
+    provider = FakeProvider([reply(call()), ANSWER])
+    adding = Adding(Additions([ALSO, TOO]))
+
+    events = await run_and_add(provider, adding)
+
+    result = ToolResultMessage(tool_call_id="call_1", content="contents of README.md")
+    assert provider.requests[1].messages == (PROMPT, reply(call()), result, ALSO, TOO)
+    assert added(events) == [PROMPT, reply(call()), result, ALSO, TOO, ANSWER]
+    place = events.index(MessageAdded(message=ALSO))
+    assert events[place - 1] == TurnFinished(number=1)
+    assert events[place + 2] == TurnStarted(number=2)
+    assert adding.asked == [False, True]
+
+
+async def test_a_message_after_the_final_answer_keeps_the_run_going() -> None:
+    second = reply(TextBlock(text="The tests pass."))
+    provider = FakeProvider([ANSWER, second])
+
+    events = await run_and_add(provider, Adding(Additions([ALSO])))
+
+    assert added(events) == [PROMPT, ANSWER, ALSO, second]
+    ends = [event for event in events if isinstance(event, RunFinished)]
+    assert ends == [RunFinished(reason="done", turns=2)]
+
+
+@pytest.mark.parametrize(("restart", "turns"), [(False, 3), (True, 4)])
+async def test_only_a_new_task_restarts_the_turn_count(
+    restart: bool, turns: int
+) -> None:
+    provider = FakeProvider([reply(call()) for _ in range(9)])
+    adding = Adding(Additions([ALSO], restart_turn_count=restart))
+
+    events = await run_and_add(provider, adding, max_turns=3)
+
+    assert events[-1] == RunFinished(reason="turn_limit", turns=turns)
+
+
+@pytest.mark.parametrize(
+    ("last", "reason"),
+    [
+        (ANSWER, "done"),
+        (reply(call()), "turn_limit"),
+        (ResponseFailed(error=BAD_KEY), "failed"),
+        (ResponseFinished(message=ANSWER, stop_reason="max_tokens"), "max_tokens"),
+    ],
+)
+async def test_nothing_is_added_when_no_turn_can_follow(
+    last: AssistantMessage | ResponseOutcome, reason: str
+) -> None:
+    adding = Adding()
+    # Only the first two end because of the limit. The others must stop before it.
+    max_turns = 1 if reason in ("done", "turn_limit") else 50
+
+    events = await run_and_add(FakeProvider([last]), adding, max_turns=max_turns)
+
+    assert adding.asked == []
+    end = events[-1]
+    assert isinstance(end, RunFinished) and end.reason == reason
+
+
+async def test_nothing_is_added_after_a_cancel() -> None:
+    """Also when the final answer was already there, so the run still ends as done."""
+    adding = Adding(Additions([ALSO]))
+
+    events = await run_and_cancel(
+        FakeProvider([ANSWER]),
+        lambda event: isinstance(event, TurnFinished),
+        between_turns=adding,
+    )
+
+    assert adding.asked == []
     assert events[-1] == RunFinished(reason="done", turns=1)

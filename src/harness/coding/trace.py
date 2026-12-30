@@ -16,6 +16,7 @@ from contextlib import aclosing
 from pathlib import Path
 
 from harness.agent.events import AgentEvent, RunFinished
+from harness.agent.run_events import RunEvents
 from harness.ai.base import DataModel
 
 
@@ -39,10 +40,11 @@ class TraceRecorder:
         self._start = clock()
         self.records: list[TraceRecord] = []
 
-    async def watch(
-        self, events: AsyncGenerator[AgentEvent, None]
-    ) -> AsyncGenerator[AgentEvent, None]:
+    def watch(self, events: RunEvents) -> RunEvents:
         """Pass events on unchanged, recording each one as it goes by."""
+        return RunEvents(self._record(events), if_unread=events.aclose)
+
+    async def _record(self, events: RunEvents) -> AsyncGenerator[AgentEvent, None]:
         # If the reader stops early, end the run too, instead of leaving it open.
         async with aclosing(events):
             async for event in events:

@@ -3,6 +3,7 @@ from pathlib import Path
 
 from harness.agent.agent import Agent
 from harness.agent.events import AgentEvent, RunFinished, RunStarted
+from harness.agent.run_events import RunEvents
 from harness.ai.errors import ErrorInfo
 from harness.ai.events import ResponseFailed
 from harness.ai.messages import AssistantMessage, TextBlock
@@ -34,9 +35,12 @@ async def test_each_event_gets_the_time_since_the_start() -> None:
         yield RunStarted()
         yield RunFinished(reason="done", turns=1)
 
+    async def nothing() -> None:
+        pass
+
     recorder = TraceRecorder(clock=create_clock(10.0, 10.5, 12.25))
 
-    await consume(recorder.watch(two_events()))
+    await consume(recorder.watch(RunEvents(two_events(), if_unread=nothing)))
 
     assert [record.seconds for record in recorder.records] == [0.5, 2.25]
 

@@ -52,6 +52,9 @@ class Agent:
         self._stop = StopSignal()
         self._steering: list[str] = []
         self._follow_ups: list[str] = []
+        self._taken: list[tuple[list[str], str]] = []
+        """Messages that the run has taken but not added yet, and the list each one
+        waited in. If the run ends first, they go back."""
 
     @property
     def history(self) -> tuple[Message, ...]:
@@ -65,10 +68,6 @@ class Agent:
         they end or are closed, the agent is busy and refuses another run, even if none
         was read.
         """
-        return self._start(prompt)
-
-    def _start(self, prompt: str, waited_in: list[str] | None = None) -> RunEvents:
-        """Start a run. `waited_in` is the list that the prompt comes from, if any."""
         if self._running:
             raise RuntimeError("The agent is already working on a prompt")
 
@@ -77,26 +76,20 @@ class Agent:
         self._running = True
         self._stop = StopSignal()  # A new one, so an old cancel cannot stop it.
 
-        async def undo() -> None:
-            self._running = False
-            if waited_in is not None:
-                waited_in.insert(0, prompt)
-
-        return RunEvents(self._work(prompt), if_unread=undo)
+        return RunEvents(self._work(prompt), if_unread=self._end_run)
 
     def run_waiting(self) -> RunEvents | None:
         """Start a run with the oldest waiting message, or return None if there is none.
 
         Call it after a run, for a message that came too late for it. Steering goes
         before follow-ups, and the other messages keep waiting for their turn. If the
-        events are closed before the first one is read, the message waits again.
+        events are closed before the message is added, it waits again.
         """
         messages = self._steering or self._follow_ups
         if not messages:
             return None
-        # Before removing it, because this can raise.
-        events = self._start(messages[0], waited_in=messages)
-        messages.pop(0)
+        events = self.run(messages[0])  # Before taking it, because this can raise.
+        self._take(messages)
         return events
 
     async def _work(self, prompt: str) -> AsyncGenerator[AgentEvent, None]:
@@ -120,15 +113,32 @@ class Agent:
                     # Before passing it on, so the history is never behind the frontend.
                     if isinstance(event, MessageAdded):
                         self._history.append(event.message)
+                        added = event.message
+                        # Taken messages are added in order, before any new prompt.
+                        if isinstance(added, UserMessage) and added.source == "user":
+                            del self._taken[:1]
                     yield event
         finally:
-            self._running = False
+            await self._end_run()
+
+    def _take(self, messages: list[str]) -> str:
+        """Take the first message of a waiting list, for the run to add."""
+        text = messages.pop(0)
+        self._taken.append((messages, text))
+        return text
+
+    async def _end_run(self) -> None:
+        self._running = False
+        for messages, text in reversed(self._taken):
+            messages.insert(0, text)
+        self._taken.clear()
 
     def cancel(self) -> None:
         """Stop the run that is going, if there is one.
 
         This returns at once. Keep reading the events: the run still closes everything
-        it started, and ends with the reason `cancelled`.
+        it started, and ends with the reason `cancelled`, or `done` if the final answer
+        was already complete.
         """
         if self._running:
             self._stop.cancel()
@@ -136,8 +146,9 @@ class Agent:
     def interrupt(self) -> None:
         """Stop the current reply or tool, and go on with the steering messages now.
 
-        Like `cancel`, but the run does not end. It does nothing without steering that
-        waits, or without a run. What a stopped tool already did is not undone.
+        Like `cancel`, but the run goes on, unless this was the last turn that
+        `max_turns` allows or the steering was taken back. It does nothing without
+        steering that waits, or without a run. What a stopped tool did is not undone.
         """
         if self._running and self._steering:
             self._stop.interrupt()
@@ -153,8 +164,9 @@ class Agent:
     def follow_up(self, text: str) -> None:
         """Go on with this message when the agent would otherwise stop.
 
-        It counts as a new task, with `max_turns` turns of its own. If the run fails or
-        is cancelled, it stays in `waiting` and the next run takes it.
+        It counts as a new task, with `max_turns` turns of its own. It stays in
+        `waiting` for the next run if this one ends without taking it: after a failure,
+        a cancel, a reply that was cut off, or the last turn it may take.
         """
         self._follow_ups.append(text)
 
@@ -175,11 +187,11 @@ class Agent:
     def _take_next(self, ending: bool) -> Additions:
         """What the loop adds between two turns: all steering, or else one follow-up."""
         if self._steering:
-            messages = [UserMessage(content=text) for text in self._steering]
-            self._steering.clear()
-            return Additions(messages)
+            waiting = len(self._steering)
+            texts = [self._take(self._steering) for _ in range(waiting)]
+            return Additions([UserMessage(content=text) for text in texts])
         if ending and self._follow_ups:
-            message = UserMessage(content=self._follow_ups.pop(0))
+            message = UserMessage(content=self._take(self._follow_ups))
             return Additions([message], restart_turn_count=True)
         return Additions()
 

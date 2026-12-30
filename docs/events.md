@@ -138,7 +138,8 @@ A cancel during a retry wait ends the wait, and no new request follows. A cancel
 answer has arrived changes nothing, and the run ends as `done`. A cancel when nothing is
 running is ignored. A run counts as running from the call to `run`, so a cancel also works
 before the first event is read. Closing the events before that ends the run too, as if it
-had never started, and a message that `run_waiting` took waits again.
+had never started. Whenever the events are closed early, a message that the run took but
+did not add yet waits again.
 
 A cancel while tools run stops the one that is running and starts no more. Providers
 reject a history where a call has no result, so every call still gets one:
@@ -199,7 +200,8 @@ go in at once. The turn closes as it does after a cancel, but the run goes on:
 
 If the reply and its tools were just done, nothing was stopped and there is no note. A cancel
 always wins, also when it comes after the interrupt. After the last turn the limit allows,
-the run ends as `turn_limit`.
+the run ends as `turn_limit`. If the steering was taken back in the meantime, there is
+nothing to go on with, and the run ends as after a cancel.
 
 ## A request that is retried
 

@@ -91,7 +91,7 @@ async def give_up(arguments: dict[str, JsonValue]) -> str:
 
 
 async def no_text(arguments: dict[str, JsonValue]) -> str:
-    return None  # type: ignore[return-value]
+    return None  # type: ignore[return-value]  # a tool with a bug
 
 
 TOOLS = [
@@ -531,6 +531,14 @@ async def test_cancel_before_any_text_adds_only_the_note() -> None:
     assert added(events) == [PROMPT, CANCEL_NOTE]
 
 
+async def test_cancel_just_after_the_text_began_adds_no_empty_message() -> None:
+    events = await run_and_cancel(
+        FakeProvider([ANSWER]), lambda event: isinstance(event, TextStarted)
+    )
+
+    assert added(events) == [PROMPT, CANCEL_NOTE]
+
+
 async def test_cancel_stops_a_retry_wait() -> None:
     provider = FakeProvider([ResponseFailed(error=LOST), ANSWER])
 
@@ -540,6 +548,7 @@ async def test_cancel_stops_a_retry_wait() -> None:
 
     assert len(provider.requests) == 1
     assert RequestFinished(error=LOST) in events
+    assert events.count(RequestStarted()) == 1
     assert events[-1] == RunFinished(reason="cancelled", turns=1)
 
 

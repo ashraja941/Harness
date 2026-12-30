@@ -1,8 +1,7 @@
 """Waiting for something, but not after the user has cancelled.
 
-A cancel is a flag that `Agent.cancel` or `Agent.interrupt` sets. The loop waits for
-its work and the flag together, so it notices even while a model or a retry keeps it
-waiting.
+A cancel or an interrupt sets the flag of a StopSignal. The loop waits for its work and
+the flag together, so it notices even while a model or a retry keeps it waiting.
 
 Cancelling the asyncio task instead would be shorter, but the loop shares its task with
 the frontend that reads the events. The cancel could then hit the frontend, and the
@@ -11,6 +10,8 @@ closing events would never arrive.
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
+
+from harness.ai.base import DataModel
 
 
 class StopSignal:
@@ -58,10 +59,10 @@ async def wait_unless_cancelled[T](
             await asyncio.gather(task, return_exceptions=True)
 
 
-async def until_cancelled[T](
+async def until_cancelled[T: DataModel](
     items: AsyncIterator[T], cancel: asyncio.Event
 ) -> AsyncGenerator[T, None]:
-    """Pass items on until they run out or the run is cancelled. No item may be None."""
+    """Pass items on until they run out or the run is cancelled."""
     try:
         while not cancel.is_set():
             following: Awaitable[T | None] = anext(items, None)

@@ -404,8 +404,30 @@ async def test_a_message_that_a_run_has_begun_with_is_not_put_back() -> None:
     assert agent.history == (UserMessage(content="a"),)
 
 
+async def test_closing_a_run_early_puts_back_what_it_did_not_add() -> None:
+    agent = create_agent(FakeProvider([answer("One.")]))
+    agent.follow_up("a")
+    events = agent.run_waiting()
+    assert events is not None
+    assert await anext(events) == RunStarted()
+    await events.aclose()
+    assert agent.waiting == Waiting(follow_ups=("a",))
+
+    agent.take_waiting()
+    for text in "bcd":
+        agent.steer(text)
+    events = agent.run("go")
+    async for event in events:
+        if event == MessageAdded(message=UserMessage(content="b")):
+            agent.steer("e")
+            break
+    await events.aclose()
+    assert agent.history[-1] == UserMessage(content="b")
+    assert agent.waiting == Waiting(steering=("c", "d", "e"))
+
+
 NOW = (Steer(text="now"), Interrupt())
-"""What the terminal app sends for a message that cannot wait."""
+"""A message that cannot wait."""
 
 
 async def test_an_interrupted_reply_keeps_its_text_and_the_run_goes_on() -> None:
@@ -512,6 +534,24 @@ async def test_a_cancel_just_after_an_interrupted_turn_still_ends_the_run() -> N
     assert events[-1] == RunFinished(reason="cancelled", turns=2)
     assert len(provider.requests) == 1
     assert agent.waiting == Waiting(steering=("now",))
+
+
+async def test_an_interrupt_ends_the_run_if_its_message_is_taken_back() -> None:
+    provider = FakeProvider([answer("One."), answer("Two.")])
+    agent = create_agent(provider)
+    agent.steer("now")
+
+    events = []
+    async for event in agent.run("go"):
+        events.append(event)
+        if isinstance(event, TextDelta):
+            agent.interrupt()
+            agent.take_waiting()
+
+    assert events[-1] == RunFinished(reason="cancelled", turns=1)
+    assert agent.history[-1] == CANCEL_NOTE
+    assert INTERRUPT_NOTE not in agent.history
+    assert len(provider.requests) == 1
 
 
 async def test_an_interrupt_without_steering_does_nothing() -> None:

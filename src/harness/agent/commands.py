@@ -20,7 +20,8 @@ class Prompt(DataModel):
 
 class Cancel(DataModel):
     """Stop the run that is going. Everything it started still finishes, and the run
-    ends with the reason `cancelled`."""
+    ends with the reason `cancelled`, or `done` if the final answer was already
+    complete."""
 
     type: Literal["cancel"] = "cancel"
 

@@ -6,7 +6,8 @@ An event first changes the list of items, which is plain data, and then the scre
     ReasoningStarted ... Finished   a "note" item: one grey line
     TextStarted                     an "answer" item: an empty Markdown widget
     TextDelta                       more text in it, drawn in batches
-    ToolStarted, ToolFinished       a "note" item, which is updated with the result
+    ToolStarted, ToolFinished       a "note" item, which is updated with the size of the
+                                    result, or becomes a "problem" that says what failed
     RetryWaiting, RunFinished       a "note" or "problem", if there is something to say
 
 Only the newest items have widgets. Every widget makes each redraw slower, even far off
@@ -50,7 +51,7 @@ KEEP_SCREENS = 3
 LOAD_ITEMS = 20
 """How many earlier items are built when you scroll to the top."""
 SECONDS_BETWEEN_DRAWS = 0.05
-"""A model can send hundreds of pieces a second. Drawing 20 times looks the same."""
+"""A model can send hundreds of pieces a second. Drawing less often looks the same."""
 
 
 @dataclass
@@ -114,7 +115,8 @@ class Transcript(VerticalScroll, can_focus=False):
                 if self._draw_timer is None:
                     self._draw_timer = self.set_timer(SECONDS_BETWEEN_DRAWS, self._draw)
             case TextFinished():
-                await self._draw()  # At once, so the agent never waits for the timer.
+                # Now, because _draw adds to the last item, which soon is another one.
+                await self._draw()
 
             case ToolStarted():
                 self._tool_name = describe_call(event.call)
@@ -214,10 +216,10 @@ class Transcript(VerticalScroll, can_focus=False):
         """Remove the widgets of old items, unless the user is looking further up."""
         if self._loading or self.scroll_y < self.max_scroll_y:
             return
-        height_left = self.virtual_size.height
         old: list[Widget] = []
         for widget in self.children[:-1]:
-            height_left -= widget.outer_size.height
+            # By position and not by adding up heights, which leave out the margins.
+            height_left = self.virtual_size.height - widget.virtual_region.bottom
             if height_left < KEEP_SCREENS * self.container_size.height:
                 break
             old.append(widget)
@@ -276,7 +278,8 @@ def describe_call(call: ToolCallBlock) -> str:
 
 
 def describe_result(result: ToolResultMessage) -> str:
-    """The size of a result, because all of it would bury the conversation."""
+    """The size of a result, because all of it would bury the conversation. For a
+    failure, what went wrong."""
     if result.is_error:
         return one_line(result.content)
     count = len(result.content.splitlines())

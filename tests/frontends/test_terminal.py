@@ -96,7 +96,7 @@ def shown(app: TerminalApp) -> list[str]:
     """Everything in the conversation, from top to bottom."""
     return [
         widget.source if isinstance(widget, Markdown) else str(widget.content)
-        for widget in app.query_one(Transcript).children
+        for widget in app._transcript.children
         if isinstance(widget, Markdown | Static)
     ]
 
@@ -446,6 +446,77 @@ async def test_the_settings_open_during_a_run(tmp_path: Path) -> None:
         await wait_until(pilot, lambda: not isinstance(app.screen, SettingsPage))
 
 
+async def test_leaving_and_stopping_work_while_the_settings_are_open(
+    tmp_path: Path,
+) -> None:
+    app = create_app(
+        PausingProvider(reply("One and more")), settings_path=tmp_path / "settings.json"
+    )
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "One" in shown(app))
+        await ask(pilot, "/settings")
+        await wait_until(pilot, lambda: isinstance(app.screen, SettingsPage))
+        await press(pilot, "ctrl+c")
+        await wait_until(pilot, lambda: "Stopped." in shown(app))
+        assert app.is_running
+
+        await press(pilot, "ctrl+q")
+        await wait_until(pilot, lambda: not app.is_running)
+
+
+async def test_ctrl_c_on_the_settings_page_keeps_the_draft(tmp_path: Path) -> None:
+    app = create_app(FakeProvider([]), settings_path=tmp_path / "settings.json")
+    async with app.run_test() as pilot:
+        app._box.insert("draft")
+        app._open_settings()
+        await wait_until(pilot, lambda: isinstance(app.screen, SettingsPage))
+        await press(pilot, "ctrl+c")
+        assert app._box.text == "draft"
+
+        await press(pilot, "ctrl+c")
+        await wait_until(pilot, lambda: not app.is_running)
+
+
+async def test_the_status_says_stopping_until_the_run_ends_and_not_later(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    statuses: list[str] = []
+    provider = PausingProvider(reply("One and more"), reply("Two and more"))
+    app = create_app(provider)
+    show = Transcript.show
+
+    async def show_and_note(transcript: Transcript, event: AgentEvent) -> None:
+        statuses.append(status(app))
+        await show(transcript, event)
+
+    monkeypatch.setattr(Transcript, "show", show_and_note)
+    async with app.run_test() as pilot:
+        app._start("first")
+        app.action_stop()  # Before the first event, so each one comes after it.
+        await wait_until(pilot, lambda: status(app) == "Ready")
+        assert set(statuses) == {"Stopping..."}
+
+        await ask(pilot, "second")
+        await wait_until(pilot, lambda: status(app) == "Writing...")
+        provider.gate.set()
+        await wait_until(pilot, lambda: status(app) == "Ready")
+
+
+async def test_a_message_stops_waiting_when_the_run_takes_it() -> None:
+    provider = PausingProvider(reply("One and more"), reply("Two and more"))
+    app = create_app(provider)
+    async with app.run_test() as pilot:
+        await ask(pilot, "first")
+        await wait_until(pilot, lambda: "One" in shown(app))
+        await ask(pilot, "second")
+        assert waiting(app) == ["Waiting: second"]
+        provider.gate.set()
+        provider.gate = asyncio.Event()  # The next reply pauses too.
+        await wait_until(pilot, lambda: "Two" in shown(app))
+        assert waiting(app) == []
+
+
 async def test_it_follows_the_bottom_unless_you_scroll_up() -> None:
     long = "\n\n".join(f"Paragraph {number}" for number in range(40))
     provider = PausingProvider(reply("short"), reply(long), reply(long))
@@ -493,7 +564,8 @@ async def test_a_long_conversation_only_has_widgets_for_the_newest_part() -> Non
             await transcript.add(Item("user", f"line {number}"))
             await pilot.pause(0)
         assert len(transcript.items) == 60
-        assert len(transcript.children) < 40  # Three screens of two rows each.
+        # Enough for three screens of about 19 rows. Each item has two rows.
+        assert 25 < len(transcript.children) < 40
         assert shown(app)[-1] == "line 59"
 
         # Scrolling to the top brings earlier ones back, and what you see stays put.
@@ -516,7 +588,7 @@ async def test_a_long_conversation_only_has_widgets_for_the_newest_part() -> Non
         transcript.scroll_end(animate=False)
         await pilot.pause()
         await transcript.add(Item("user", "line 60"))
-        assert len(transcript.children) < 40  # Three screens of two rows each.
+        assert 25 < len(transcript.children) < 40
 
 
 async def test_fast_replies_are_drawn_a_few_times_a_second(

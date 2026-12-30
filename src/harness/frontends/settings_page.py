@@ -46,6 +46,10 @@ class SettingsPage(ModalScreen[bool]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("escape", "close", "Close"),
         Binding("ctrl+s", "save", "Save"),
+        # The keys of the app do not work here. The first one copies selected text, and
+        # passes the key on if there is none.
+        Binding("ctrl+c", "screen.copy_text", "Copy", show=False),
+        Binding("ctrl+c", "app.stop_or_leave", "Stop, twice to quit", show=False),
     ]
     CSS = """
     SettingsPage { align: center middle; }

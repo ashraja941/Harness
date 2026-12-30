@@ -83,7 +83,8 @@ class TerminalApp(App[None]):
         Binding("ctrl+j", "none", "New line"),  # Handled in PromptBox.
         # Only gets here if no text is selected. Otherwise it copies that text.
         Binding("ctrl+c", "stop_or_leave", "Stop, twice to quit", show=False),
-        Binding("ctrl+q", "quit", "Quit"),
+        # Priority, or it would not work while the settings page is open.
+        Binding("ctrl+q", "quit", "Quit", priority=True),
     ]
     CSS = """
     Transcript { height: 1fr; }
@@ -174,7 +175,7 @@ class TerminalApp(App[None]):
         self._leave_until = monotonic() + LEAVE_SECONDS
         if self._busy:
             self.action_stop()
-        else:
+        elif not isinstance(self.screen, SettingsPage):  # Which would cover the box.
             self._box.clear()
         self.notify("Press Ctrl+C again to leave.", timeout=LEAVE_SECONDS)
 
@@ -214,7 +215,7 @@ class TerminalApp(App[None]):
         self.run_worker(self._work(self._session.run(prompt)))
 
     async def _work(self, run: AsyncIterator[AgentEvent]) -> None:
-        """Show a run, and then a run for each message that came too late for it."""
+        """Show a run, and then another one if messages came too late for it."""
         next_run: AsyncIterator[AgentEvent] | None = run
         while next_run is not None:
             answered = await self._show_run(next_run)
